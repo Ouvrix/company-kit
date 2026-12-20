@@ -1,0 +1,99 @@
+#!/bin/bash
+# worklist: the one command the kit's jobs use to read and change the client's work list.
+# It checks the arguments, then hands the call to adapters/<WORKLIST_ADAPTER>.sh from kit.conf, so
+# a job never names GitHub, LiteTracker, Trello or the Ouvrix Board. The contract every adapter
+# meets is in adapters/README.md. Run `worklist help` for the commands.
+set -uo pipefail
+# shellcheck source=../lib/common.sh
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/common.sh"
+
+usage() {
+  cat <<'EOF'
+worklist <command>: read and change the work list. Fields in a listing are separated by tabs.
+
+Read (exit 2 with one line on stderr when the list can't be read):
+  stuck                    one line per stuck item: <id> <reason> <title>, then `count: <n>`.
+                           reason is no-ask (blocked, no proof its ask went out), stale-ask (the
+                           proof is older than ASK_DAYS working days) or no-owner.
+                           Exit 1 when the count is above 0, 0 when it is 0.
+  finished                 one line per item in state finished: <id> <title>, then `count: <n>`.
+                           Exit 1 when the count is above 0, 0 when it is 0.
+  open-count               one line: `open: <n>`. Exit 0.
+  list [state] [owner]     one line per open item: <id> <state> <owner> <title>, then
+                           `count: <n>`. Either filter can be `all`. An item with no owner shows `-`.
+  show <id>                `title:`, `state:`, `owner:` and `requester:` lines, an empty line, the
+                           body, then each comment, oldest first, under `--- <author> <UTC time>`.
+
+Write (each prints one line and exits 0, or exits 2 with one line on stderr):
+  comment <id> <text|->    `commented: <id> <link or id of the comment, - when the tool gives none>`
+  set-state <id> <state>   `state: <id> <state>`
+  set-owner <id> <name>    `owner: <id> <name>`
+  close <id> <reason|->    `closed: <id>`. The reason is posted on the item first. With
+                           CLOSE_STOPS_AT=delivered in kit.conf, close sets the item delivered
+                           and its requester accepts it; delivered items then leave open-count.
+  create <title> <body|->  `created: <id>`
+  setup                    `setup: ok`: makes what the adapter needs in the tool (labels, lists).
+
+States: open, blocked, parked, finished, delivered. An item holds one state at a time.
+  blocked    waits on someone outside the team; needs proof the ask went out
+  parked     not now; needs a comment that says who parked it and why
+  finished   the worker says the work is done and has posted its proof
+  delivered  QA tested it live; the requester accepts by closing it
+Proof of an ask is a comment line that starts with `Asked:` or `Chased:` and carries a link or
+an id (`id: <value>`). A text of `-` is read from standard input.
+EOF
+}
+
+sub=${1:-}
+case $sub in help | -h | --help) usage; exit 0 ;; "") usage >&2; exit 2 ;; esac
+shift
+conf_load || exit 2
+die() { echo "worklist: $*" >&2; exit 2; }
+adapter=$KIT_DIR/adapters/$WORKLIST_ADAPTER.sh
+[[ -f $adapter ]] || die "no adapter adapters/$WORKLIST_ADAPTER.sh (only a written spec exists for some tools)"
+need() { (($1 == $2)) || die "$sub takes $2 argument(s); run \`worklist help\`"; }
+id_ok() { [[ $1 =~ ^[A-Za-z0-9_-]+$ ]] || die "bad item id: $1"; }
+state_ok() { case $1 in open | blocked | parked | finished | delivered) ;; *) die "bad state: $1" ;; esac; }
+name_ok() { [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "an owner name is letters, digits, dots and hyphens: $1"; }
+text() { if [[ $1 == - ]]; then cat; else printf '%s\n' "$1"; fi; }
+
+case $sub in
+stuck)
+  need $# 0
+  # The cutoff: now moved back one day at a time until ASK_DAYS weekdays have been crossed.
+  WL_ASK_CUTOFF=$(TZ=$TIMEZONE jq -rn --argjson now "${WL_NOW:-$(date -u +%s)}" --argjson days "$ASK_DAYS" '
+    def back(t; n): if n == 0 then t
+      else (t - 86400) as $p | if ($p|localtime|.[6]) == 0 or ($p|localtime|.[6]) == 6 then back($p; n) else back($p; n - 1) end
+      end;
+    back($now; $days)') || die "jq can't work out the ask cutoff"
+  export WL_ASK_CUTOFF
+  exec bash "$adapter" stuck ;;
+open-count)
+  need $# 0
+  [[ $CLOSE_STOPS_AT == delivered ]] || exec bash "$adapter" open-count
+  # The kit's close stops at delivered, so a delivered item has left the kit's count (#469 fix 2).
+  o=$(bash "$adapter" open-count) || exit 2; o=${o#open: }
+  d=$(bash "$adapter" list delivered all) || exit 2; d=$(sed -n 's/^count: //p' <<<"$d")
+  [[ $o =~ ^[0-9]+$ && $d =~ ^[0-9]+$ ]] || die "the adapter's counts are not numbers"
+  echo "open: $((o - d))" ;;
+finished | setup) need $# 0; exec bash "$adapter" "$sub" ;;
+list)
+  (($# <= 2)) || die "list takes a state and an owner at most"
+  state=${1:-all} owner=${2:-all}
+  [[ $state == all ]] || state_ok "$state"
+  [[ $owner == all || $owner == - ]] || name_ok "$owner"
+  exec bash "$adapter" list "$state" "$owner" ;;
+show) need $# 1; id_ok "$1"; exec bash "$adapter" show "$1" ;;
+comment) need $# 2; id_ok "$1"; text "$2" | bash "$adapter" comment "$1" ;;
+close)
+  need $# 2; id_ok "$1"
+  [[ $CLOSE_STOPS_AT == delivered ]] || { text "$2" | bash "$adapter" close "$1"; exit; }
+  # Accepting is the requester's: post the reason, set delivered, and stop (#469 fix 2).
+  text "$2" | bash "$adapter" comment "$1" >/dev/null || exit 2
+  bash "$adapter" set-state "$1" delivered >/dev/null || exit 2
+  echo "closed: $1 delivered; the requester accepts it" ;;
+set-state) need $# 2; id_ok "$1"; state_ok "$2"; exec bash "$adapter" set-state "$1" "$2" ;;
+set-owner) need $# 2; id_ok "$1"; name_ok "$2"; exec bash "$adapter" set-owner "$1" "$2" ;;
+create) need $# 2; [[ -n $1 ]] || die "create needs a title"; text "$2" | bash "$adapter" create "$1" ;;
+*) die "unknown command $sub; run \`worklist help\`" ;;
+esac

@@ -1,0 +1,28 @@
+// The company tailnet's access policy. The lead agent applies it with `tailnet.sh apply-policy`,
+// which has Tailscale check it first. Change it by pull request, like every file here.
+// Tags: https://tailscale.com/kb/1068/tags  Sharing: https://tailscale.com/kb/1084/sharing
+{
+  // An empty owner list: only the tailnet's Owners and Admins (and OAuth clients given the tag)
+  // can put these tags on a machine.
+  "tagOwners": {
+    "tag:always-on":        [], // the lead agent's machine, always on
+    "tag:employee-mac":     [], // a person's Mac, joined with add-your-computer.md
+    "tag:employee-windows": [], // a person's Windows PC, joined the same way
+  },
+
+  "acls": [
+    // The lead's machine looks after the employees' computers, on SSH only.
+    {
+      "action": "accept",
+      "src":    ["tag:always-on"],
+      "dst":    ["tag:employee-mac:22", "tag:employee-windows:22"],
+    },
+    // The company's admins, and Ouvrix's admins the lead's machine is shared with, reach the lead's
+    // machine on SSH only. Employees' computers reach nothing.
+    {
+      "action": "accept",
+      "src":    ["autogroup:admin", "autogroup:shared"],
+      "dst":    ["tag:always-on:22"],
+    },
+  ],
+}

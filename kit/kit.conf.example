@@ -1,0 +1,93 @@
+# kit.conf: every fact about this machine and this client, in one file.
+# Copy this file to kit.conf (install.sh does it) and fill in each line marked "fill in".
+# Plain KEY=value lines, read as text and never run. One value per line, with no quotes, no
+# backticks, no dollar signs, no backslashes and no comment after the value. A leading ~/ means
+# the home folder. This file holds no password and no token: those stay in each tool's own sign-in.
+
+# Who and where
+# The client's short name: lower-case letters, digits and hyphens. It prefixes every timer.
+CLIENT_SLUG=example
+# The lead AI coworker's name. Jobs sign their comments with it.
+LEAD_NAME=Alex
+# The client's Director of the AI: the person who accepts finished work and approves changes.
+DIRECTOR=Dana T.
+# The clone of the client's own repo that holds this kit.
+REPO_DIR=~/GitHub/example-coworkers
+# The branch jobs read their instructions from.
+BRANCH=main
+# The folder the lead's session opens in. Empty means REPO_DIR.
+LEAD_DIR=
+# Run state: logs, locks, results, off switches. Nothing here is committed.
+STATE_DIR=~/.coworker
+# The time zone job schedules are written in.
+TIMEZONE=America/Toronto
+
+# Claude
+# The claude program. Fill in the full path that `command -v claude` prints.
+CLAUDE_BIN=claude
+# The Claude sign-in folder. Empty means Claude's default.
+CLAUDE_CONFIG_DIR=
+# The model for each class of job. A job file names its class with `class:`.
+MODEL_ROUTINE=sonnet
+MODEL_HEAVY=opus
+MODEL_LEAD=opus
+# How the lead's own session answers permission prompts. acceptEdits asks before shell commands
+# that the repo's settings don't allow. bypassPermissions never asks: choose it only on a machine
+# used for nothing else.
+LEAD_PERMISSION_MODE=acceptEdits
+# The tools a job run may use, separated by spaces. Add a connector as mcp__<server> to let every
+# job use it, or put a `tools:` line in one job file to set that job's own list.
+ALLOWED_TOOLS=Bash Read Edit Write Grep Glob WebFetch
+# Tools no job run may use, separated by spaces, whatever a job file or the machine's own Claude
+# settings allow. Name each tool that sends or publishes (a mail send, a chat post, a site write)
+# while the client wants drafts only. Empty means none.
+DENIED_TOOLS=
+
+# The lead's session
+# The tmux session name. Empty means <CLIENT_SLUG>-lead; set it to keep a session that already runs.
+LEAD_SESSION=
+# The lead's Remote Control name, as one value; it may hold spaces. Empty means no Remote Control.
+LEAD_REMOTE_NAME=
+# More arguments for the lead's claude, separated by spaces. A value with a space can't go here.
+LEAD_EXTRA_ARGS=
+# A file with the client's own wake-up checklist; the lead follows it first each time it starts.
+LEAD_START_PROMPT_FILE=
+
+# Usage cap
+# The most model runs the job runner starts in one day (UTC). A run past the cap is held and logged.
+# Job runs, the lead's workers and the doctor's daily worker check all count.
+MAX_MODEL_RUNS_PER_DAY=60
+# The most workers the lead starts at once, QA worker included.
+MAX_WORKERS=4
+# The longest one worker may run, in minutes, such as 90m. A worker past it is stopped by its PID,
+# with one line in for-director.md.
+WORKER_TIMEOUT=90m
+# The job that earns the client money, by its key. When it and another job both spend the same
+# shared allowance (a job file's `allowance:` line, for a vendor's daily search limit), the other
+# job waits until this one has run that day. Empty means no job has first claim.
+MONEY_JOB=
+
+# The work list
+# The adapter in adapters/ that reads and writes the client's own work list: github and
+# litetracker are built. trello and board are written specs, not code yet.
+WORKLIST_ADAPTER=github
+# github: the repo whose issues are the work list, as owner/name.
+GITHUB_REPO=example-org/example-work
+# litetracker: the project id.
+LITETRACKER_PROJECT=
+# litetracker: where the API token comes from, never the token itself. Either a file that holds
+# only the token, or a command that prints it (a 1Password `op read` of the client's own item).
+LITETRACKER_TOKEN_FILE=
+LITETRACKER_TOKEN_CMD=
+# trello: the board id.
+TRELLO_BOARD=
+# board: the address of the client's Ouvrix Board.
+BOARD_URL=
+# The teams the lead starts one closing worker for: owner names from the work list, separated by
+# spaces. Empty means one team, the whole list.
+TEAMS=
+# Where `worklist close` stops: accepted closes the item; delivered sets it delivered and leaves
+# accepting to its requester (the rule on LiteTracker). Delivered items then leave the open count.
+CLOSE_STOPS_AT=accepted
+# Working days a blocked item may go without proof that its ask went out.
+ASK_DAYS=3
