@@ -1,6 +1,9 @@
+Serves: the work-list item "Number every top-level folder".
+
 # Repo layout: every folder numbered, history in one archive
 
-A finished plan, kept as an example of the shape a plan takes. It moved about 690 tracked files in
+A finished plan, kept as an example of the shape a plan takes. It comes from Ouvrix's own repo, the
+supplier of this kit, so its folder names are Ouvrix's, not yours. It moved about 690 tracked files in
 one pull request so that every top-level folder carries a two-digit number. Only `.claude/` and
 `.github/` stay unnumbered, because Claude and GitHub fix their names.
 
