@@ -1,0 +1,205 @@
+#!/bin/bash
+# run-job.sh <job-key> [--dry]: run one job, 01-agents/<role>/jobs/<key>/CONTEXT.md, with a fresh
+# `claude -p`.
+#
+# Every machine fact comes from kit.conf. In order, a run:
+#  1. stops at an off switch: <state>/jobs/off stops every job, <state>/jobs/off-<key> stops one;
+#  2. waits when the disk has under 5 GB free (the medic job is never held, so it can free space);
+#  3. takes the job's lock, so one run per job goes at a time;
+#  4. reads the job file from the repo's main branch, in the job's own worktree <state>/wt/<key>,
+#     so a run never depends on what is checked out or half-edited in the shared clone;
+#  5. runs the job's `check:` command first, with no model. Exit 0 ends the run with no model call.
+#     Exit 2 means the check could not read what it counts: the run fails with no model call.
+#     When the check's output is the same as at the last run, and that run made no progress, no
+#     model starts either (except with --dry): the run logs `skipped: unchanged since <time>`. A run
+#     made progress when it passed and moved its proof number or the open count. New output, a run
+#     that made progress, or 24 hours since that run, and the model runs again;
+#  6. holds the run while the money job (MONEY_JOB) is due today and has not had its turn, when both
+#     jobs spend the same shared allowance (`allowance:`); and holds it when the day's usage cap
+#     (MAX_MODEL_RUNS_PER_DAY) is reached;
+#  7. starts the model with the job's tools, and stops it by PID at the job's timeout;
+#  8. reads the job's result line: `<UTC> <key> proof_before=<n> proof_after=<n> pass|fail <why>`.
+#     No line means fail. Every run adds one line to <state>/jobs/results.log; its `exit=` is this
+#     script's exit code and `model_exit=` is claude's.
+# --dry does steps 1 to 5, then prints the prompt and settings and starts no model.
+# Test seams: KIT_CONF, KIT_FREE_GB, KIT_TIMEOUT_SECS, KIT_POLL, KIT_KILL_WAIT.
+set -uo pipefail
+key=${1:?usage: run-job.sh <job-key> [--dry]}; dry=0; [[ ${2:-} == --dry ]] && dry=1
+[[ $key =~ ^[a-z][a-z0-9-]*$ ]] || { echo "run-job: a job key is lower-case letters, digits and hyphens" >&2; exit 2; }
+# shellcheck source=../lib/common.sh
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/common.sh"
+conf_load || exit 2
+J=$STATE_DIR/jobs; mkdir -p "$J/locks" "$J/runs" "$STATE_DIR/logs" "$STATE_DIR/wt" "$STATE_DIR/work"
+log() { printf '%s %s %s\n' "$(now_iso)" "$key" "$*" >>"$J/results.log"; }
+
+# 1. Off switches. The file's first line says who turned it off and why.
+# The keeper's pause stops the lead loop too: a paused lead is not driven by its loop (#469 fix 4).
+switches=("$J/off" "$J/off-$key"); [[ $key == lead-loop ]] && switches+=("$STATE_DIR/keeper/pause")
+for f in "${switches[@]}"; do
+  [[ -f $f ]] && { log "skipped: $(basename "$f") present ($(head -n 1 "$f" | cut -c1-80))"; exit 0; }
+done
+
+# 2. Disk hold, only under 5 GB.
+gb=$(free_gb "$STATE_DIR"); [[ $gb =~ ^[0-9]+$ ]] || gb=999
+if [[ $key != medic ]] && ((gb < 5)); then log "held: $gb GB free, under 5"; exit 0; fi
+
+# 3. One run per job.
+lock=$J/locks/$key
+take_lock "$lock" || { log "skipped: run $(cat "$lock/pid" 2>/dev/null) still going"; exit 0; }
+trap 'rm -rf "$lock"' EXIT
+
+# 4. The job file, from the main branch, in the job's own worktree.
+repo=$(cd "$REPO_DIR" 2>/dev/null && pwd -P) || { log "fail: no repo at $REPO_DIR"; exit 1; }
+# The kit folder's place in the repo. A job that runs another job (the project manager's --dry of a
+# failed job) calls this script from its own worktree, so the place is read from the kit folder's
+# own checkout, which must be a checkout of the same repo.
+gitdir() { (cd "$1" 2>/dev/null && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P); }
+top=$(git -C "$KIT_DIR" rev-parse --show-toplevel 2>/dev/null) && top=$(cd "$top" && pwd -P)
+if [[ -n ${top:-} && $KIT_DIR == "$top"/* && -n $(gitdir "$repo") && $(gitdir "$top") == "$(gitdir "$repo")" ]]; then rel=${KIT_DIR#"$top"/}
+else log "fail: the kit folder is not inside $REPO_DIR"; exit 1; fi
+# Two jobs can start in the same minute, so the fetch and the worktree set-up wait on a short lock.
+n=0
+until take_lock "$J/locks/.fetch"; do
+  ((++n > 120)) && { log "fail: fetch lock held 2 min"; exit 1; }
+  sleep 1
+done
+git -C "$repo" fetch -q origin "$BRANCH" 2>/dev/null || log "warn: fetch failed, using the last fetched $BRANCH"
+wt=$STATE_DIR/wt/$key; ok=1
+if [[ ! -e $wt/.git ]]; then
+  git -C "$repo" worktree prune
+  git -C "$repo" worktree add -q --detach "$wt" "origin/$BRANCH" 2>/dev/null || ok=0
+fi
+# A job's worktree is its own: anything a previous run left uncommitted is dropped.
+if ((ok)); then
+  git -C "$wt" reset -q --hard && git -C "$wt" clean -fdq &&
+    git -C "$wt" -c advice.detachedHead=false checkout -q --detach "origin/$BRANCH" || ok=0
+fi
+rm -rf "$J/locks/.fetch"
+((ok)) || { log "fail: worktree $wt"; exit 1; }
+kit=$wt/$rel
+job=$(job_file "$wt" "$kit" "$key" 2>&1); jrc=$?
+((jrc == 2)) && { log "fail: $job"; exit 1; }
+[[ -n $job ]] || { log "fail: no job $key on $BRANCH (01-agents/<role>/jobs/$key/CONTEXT.md)"; exit 1; }
+
+# 5. The check-first rule: a plain script before any model call.
+chk=$(fm check "$job"); checked=""
+if [[ -n $chk ]]; then
+  checked=$(cd "$kit" && bash -c "$chk" 2>&1); crc=$?
+  if ((crc == 0)); then log "check ok, no model run: $(printf '%s' "$checked" | tail -n 1 | cut -c1-200)"; exit 0; fi
+  # Exit 2 means the check could not read what it counts (a sign-in, a connector, the work list).
+  # A model run can't fix that and would cost a run every time, so the run fails here with the
+  # check's last line, which names what is unreachable.
+  if ((crc == 2)); then log "fail: check can't run, no model run: $(printf '%s' "$checked" | tail -n 1 | cut -c1-200)"; exit 1; fi
+  # The same failing set as last time, after a run that made no progress, needs no new model run:
+  # a model that changed nothing at 10:00 changes nothing at 10:20 either. --dry never skips here:
+  # it starts no model anyway, and the project manager reads its prompt to diagnose such a job.
+  seen=$J/unchanged/$key; sig=$(printf '%s' "$checked" | cksum | awk '{print $1 "-" $2}')
+  if ((!dry)) && [[ -f $seen ]]; then
+    read -r s_sig s_epoch s_iso <"$seen"
+    if [[ $s_sig == "$sig" && $s_epoch =~ ^[0-9]+$ ]] && (($(date +%s) - s_epoch < 86400)); then
+      log "skipped: unchanged since $s_iso"; exit 0
+    fi
+  fi
+  log "check failed ($crc), starting the model: $(printf '%s' "$checked" | head -n 3 | tr '\n' ';' | cut -c1-300)"
+fi
+
+# 6a. A shared vendor allowance (a daily search limit, a credit pool): a job that spends one says so
+# with `allowance: <name>`. MONEY_JOB in kit.conf gets first claim: another job with the same
+# allowance is held until the money job has had its turn today (UTC), so a routine job can't spend
+# what the money job needs (#464 fix 12). The money job's turn counts as had when it made a model
+# run, its check found no work or could not run, or it was skipped as unchanged. The hold never
+# applies when the money job is switched off or its schedule has no run today, so the allowance
+# is not lost on those days.
+money_claim_open() {
+  local sched
+  [[ -n $mj && ! -f $J/off-$MONEY_JOB ]] || return 1
+  sched=$(fm schedule "$mj")
+  [[ -n $sched ]] && cron_runs_today "$sched" || return 1
+  ! grep -qE "^$(date -u +%F)T[^ ]* $MONEY_JOB (exit=|check ok|fail: check can't run|skipped: unchanged)" "$J/results.log" 2>/dev/null
+}
+allow=$(fm allowance "$job" | awk '{print $1}')
+mj=""; [[ -n $MONEY_JOB ]] && mj=$(job_file "$wt" "$kit" "$MONEY_JOB" 2>/dev/null)
+if ((!dry)) && [[ -n $allow && -n $MONEY_JOB && $key != "$MONEY_JOB" ]] &&
+  [[ -n $mj && $(fm allowance "$mj" 2>/dev/null | awk '{print $1}') == "$allow" ]] && money_claim_open; then
+  log "held: allowance $allow, $MONEY_JOB has first claim and has not had its turn today"; exit 0
+fi
+
+# 6. Usage cap: model runs started today (UTC), job runs and workers both, from the results log.
+runs=$(model_runs_today)
+if ((!dry && runs >= MAX_MODEL_RUNS_PER_DAY)); then log "held: usage cap, $runs model runs today (cap $MAX_MODEL_RUNS_PER_DAY)"; exit 0; fi
+
+# 7. Settings: the model by job class, the tools from the job file or kit.conf.
+case $(fm class "$job" | awk '{print $1}') in
+heavy) model=$MODEL_HEAVY ;; lead) model=$MODEL_LEAD ;; *) model=$MODEL_ROUTINE ;;
+esac
+turns=$(fm max_turns "$job" | grep -oE '^[0-9]+'); [[ -n $turns ]] || turns=80
+mins=$(fm timeout "$job" | grep -oE '^[0-9]+'); [[ -n $mins ]] || mins=45
+limit=${KIT_TIMEOUT_SECS:-$((mins * 60))}
+tools=$(fm tools "$job"); [[ -n $tools ]] || tools=$ALLOWED_TOOLS
+read -r -a tool_list <<<"$tools"
+deny_list=(); [[ -n $DENIED_TOOLS ]] && read -r -a deny_list <<<"$DENIED_TOOLS"
+owner=$(fm owner "$job"); [[ -n $owner ]] || owner=worker
+run=$J/runs/$key-$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$run"
+res=$STATE_DIR/logs/$key.result; touch "$res"
+before=$(wc -l <"$res")
+
+prompt="You are the $owner on $LEAD_NAME's team, the AI coworkers of $CLIENT_SLUG, running the scheduled job \"$key\" at $(now_iso). Nobody is watching this run.
+Do the job: follow the steps in $job in order. Decide and act; report what you did. If a sign-in or a tool is refused, write that on the work-list item and carry on with the next item.
+Your working folder is the kit folder, $kit. The run-state folder is $STATE_DIR. The Director of the AI, who accepts work, is $DIRECTOR. The lead is $LEAD_NAME. Teams: ${TEAMS:-one team, the whole list}. At most $MAX_WORKERS workers at once.
+Reach the work list only through bin/worklist (run \`bin/worklist help\` for its commands), so the job works whatever tool the client keeps its list in.
+Change files in the repo only in a git worktree under $STATE_DIR/work/, on a branch, and land the change through a pull request, so the Director can review it and undo it.
+Keep every token, password and key where it is stored: hand it to the tool that needs it, and keep it out of every message, comment, file and command output.
+Read the time from \`date -u\`.
+Before you stop, append exactly one line to $res:
+<UTC time> $key proof_before=<n> proof_after=<n> pass|fail <reason in a few words>
+The job file's fail_when line says when the run is a fail. Sign anything you post as \"$owner, $LEAD_NAME's team\"."
+[[ -n $checked ]] && prompt="$prompt
+
+The job's check script (\`$chk\`) ran first and found work. Its output:
+$checked"
+
+if ((dry)); then
+  log "dry: model=$model turns=$turns timeout=${mins}m tools=$tools"
+  printf 'model: %s\nmax turns: %s\ntimeout: %s minutes\ntools: %s\ndenied tools: %s\n\n%s\n' "$model" "$turns" "$mins" "$tools" "${DENIED_TOOLS:-none}" "$prompt"
+  exit 0
+fi
+
+# The open count is read before and after every model run and logged beside the result.
+open_count() { local o; o=$(cd "$kit" && bin/worklist open-count 2>/dev/null | sed -n 's/^open: //p'); echo "${o:-?}"; }
+open_before=$(open_count)
+
+cd "$kit" || exit 1
+[[ -n $CLAUDE_CONFIG_DIR ]] && export CLAUDE_CONFIG_DIR
+env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
+  "$CLAUDE_BIN" -p "$prompt" --model "$model" --max-turns "$turns" --output-format text \
+  --allowedTools "${tool_list[@]}" \
+  --disallowedTools "Read($HOME/.ssh/**)" "Read($STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
+  </dev/null >"$run/out.txt" 2>"$run/err.txt" &
+cpid=$!; printf '%s\n' "$cpid" >"$lock/claude.pid"; start=$(date +%s)
+while kill -0 "$cpid" 2>/dev/null; do
+  if (($(date +%s) - start > limit)); then
+    log "watchdog: stopping pid $cpid after ${limit}s"
+    kill -TERM "$cpid" 2>/dev/null; sleep "${KIT_KILL_WAIT:-10}"; kill -KILL "$cpid" 2>/dev/null
+    break
+  fi
+  sleep "${KIT_POLL:-5}"
+done
+rc=0; wait "$cpid" || rc=$?
+
+# 8. The result line decides pass or fail.
+after=$(wc -l <"$res")
+if ((after > before)); then line=$(tail -n 1 "$res"); else line="no result line written: fail"; fi
+passed=0; [[ $rc == 0 && ($line == *" pass "* || $line == *" pass") ]] && passed=1
+# exit= is this runner's own exit code, the one the timer sees; model_exit= is claude's (#464 fix 9).
+open_after=$(open_count)
+log "exit=$((1 - passed)) model_exit=$rc secs=$(($(date +%s) - start)) open=$open_before->$open_after run=$run :: $line"
+# Progress: a pass that moved its proof number or the open count. A pass with neither moved changed
+# nothing, like a fail, so the same check output skips the model next time (#467 fix 19).
+pb=$(sed -n 's/.* proof_before=\([0-9][0-9]*\) .*/\1/p' <<<"$line"); pa=$(sed -n 's/.* proof_after=\([0-9][0-9]*\) .*/\1/p' <<<"$line")
+progress=$passed
+((passed)) && [[ -n $pb && $pb == "$pa" && $open_before == "$open_after" ]] && progress=0
+# Remember the check's output of a run that made no progress, so the same output skips the model.
+if [[ -n ${sig:-} ]] && ((!progress)); then
+  mkdir -p "$J/unchanged"; printf '%s %s %s\n' "$sig" "$(date +%s)" "$(now_iso)" >"$J/unchanged/$key"
+else rm -f "$J/unchanged/$key"; fi
+((passed))

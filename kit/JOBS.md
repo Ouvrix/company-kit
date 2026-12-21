@@ -1,0 +1,83 @@
+# The kit's jobs
+
+A job is one file, `01-agents/<role>/jobs/<key>/CONTEXT.md` in the company's repo: a numbered list
+of steps that gets real work done on a timer. That file is the job's one home. The job runner,
+[`bin/run-job.sh`](bin/run-job.sh), finds it from the repo's top folder by its key, so a key is
+unique across roles. It starts the job with a fresh model run, and only after the job's plain check
+script says there is work.
+
+The five standard jobs ship in Ouvrix's company template:
+
+| Job | Runs | Check that runs first, with no model | Proof number |
+|---|---|---|---|
+| `01-agents/medic/jobs/medic/` | every 15 minutes | `./doctor.sh --fails` | checks failing on this machine |
+| `01-agents/lead/jobs/pm-pass/` | weekdays, every 2 hours from 08:00 to 18:00 | `bin/pm-check.sh` | stuck items: blocked with no proof of an ask, or no owner |
+| `01-agents/reviewer/jobs/qa-gate/` | weekdays, on the odd hours from 09:00 to 17:00 | `bin/worklist finished` | finished items not yet tested |
+| `01-agents/lead/jobs/lead-loop/` | weekdays, every 20 minutes from 08:00 to 17:40 | `bin/lead-check.sh` | items closed this run, with the open count beside it |
+| `01-agents/reviewer/jobs/retro/` | checked every hour; due weekly, when a job fails twice running, and when a scheduled job has written nothing for a week | `bin/retro-check.sh` | causes named with a fix in a pull request |
+
+Times are in the `TIMEZONE` of `kit.conf`.
+
+## The job file
+
+A job file starts with front matter between two `---` lines on line 1, because the runner reads it
+there. Then come the **Stage contract** (Schedule, Reads, Does, Writes) and the steps.
+
+| Field | What it sets |
+|---|---|
+| `key` | the job's name: the same as its folder, `jobs/<key>/`; the timer and the off switch carry it |
+| `name` | one line that says what the job is for |
+| `owner` | the role the run works as, and signs as |
+| `trigger` | when it runs, in words |
+| `schedule` | when it runs, as five cron fields: minute, hour, day, month, weekday. A job with none gets no timer |
+| `check` | a command run from the kit folder before any model call. Exit 0 means nothing to do, and no model starts. Exit 2 means the check could not read what it counts (a sign-in, a connector): the run fails with the check's last line and no model starts. Any other exit starts the model with the check's output |
+| `class` | `routine`, `heavy` or `lead`: which model from `kit.conf` runs it |
+| `allowance` | a shared vendor allowance the job spends, by name (a daily search limit, a credit pool). When `MONEY_JOB` in `kit.conf` names a job that spends the same allowance, this job is held until the money job has had its turn that day (a model run, a check that found no work or could not run, or a skip as unchanged), so the job that earns money gets first claim. No hold on a day the money job is switched off or its `schedule:` has no run, or when it has no `schedule:` |
+| `max_turns`, `timeout` | the run's limits. Without them: 80 turns, 45 minutes |
+| `tools` | optional: this job's own allowed tools, separated by spaces, in place of `ALLOWED_TOOLS` in `kit.conf`. Name a connector as `mcp__<server>` |
+| `report_to` | where the run reports |
+| `proof` | the one number read live at the start and the end of every run |
+| `fail_when` | when the run is a fail |
+
+## How to write a step
+
+1. Write each step as an action: read, run, post, fix. A model follows "do this" more reliably
+   than "don't do that".
+2. Give the reason in the same sentence when the step could be misread.
+3. Do mechanical work in a script, and let the model do the judging. A count belongs in a check script.
+4. Reach the work list only through [`bin/worklist`](bin/worklist), so the job works on any tool.
+5. End with the proof read live again, then the result line:
+   `<UTC time> <key> proof_before=<n> proof_after=<n> pass|fail <why>`.
+   The run writes that line to `<run-state>/logs/<key>.result`. No line means fail.
+
+## What a run does alone, and what waits for a person
+
+A run decides every call it can undo, acts, and reports what it did on the item. These go to the
+lead, and from the lead to the Director of the AI: the client's money, a signature, a step that
+can't be undone, and a message to a person outside the company. A run writes that message's exact
+text on the item and gives the item to the lead, who sends it by the company's own channel.
+
+The Director's list is one file, `<run-state>/for-director.md`. Jobs add a dated line there when a
+person must act: an item to accept, a sign-in to renew, a pull request to approve.
+
+## The two limits
+
+1. **Secrets stay where they are stored.** Hand a token, password or key to the tool that needs it,
+   and keep it out of every message, comment, file and command output, because a pasted secret
+   can't be taken back.
+2. **Act only with the accounts this machine was given.** A change to who can reach a system, a
+   new account, or a wider permission goes to the Director, because access is the client's to give.
+
+Everything else is the run's own call.
+
+## Changing a job
+
+Change a job file on a branch and land it through a pull request. The company's `add-a-job` skill
+(`.claude/skills/add-a-job/`) gives the steps. A run reads its job file from
+the main branch at the start of every run, so a merged change takes effect at the next run with
+nothing to install. After adding or removing a job, or changing a `schedule:`, run
+`bin/install-timers.sh --apply` so the machine's timers match the job files.
+
+Until 2026-12, a job lived at `kit/jobs/<key>.md`, often as a link. The runner still reads that
+old place when `01-agents/` has no folder for the key; that fallback is marked for removal once every
+company repo has moved (#508).
