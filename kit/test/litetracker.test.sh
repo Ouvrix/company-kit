@@ -94,7 +94,7 @@ echo "[$(story 3 "asked Thursday" started "[$B]" "[$N]"), $(story 4 "in the iceb
 cat >"$FIX/_memberships.json" <<'J'
 [{"person":{"id":11,"name":"Kate Fleet","username":"kate","initials":"KF"}},
  {"person":{"id":12,"name":"Nora Build","username":"nora","initials":"NB"}},
- {"person":{"id":13,"name":"Doug","username":"doug","initials":"DG"}}]
+ {"person":{"id":13,"name":"Sam Lead","username":"sam","initials":"SL"}}]
 J
 echo '[]' >"$FIX/_stories_2_comments.json"
 # shellcheck disable=SC2028 # the \n is JSON, for jq
@@ -131,7 +131,7 @@ count: 3 1"
 check "show: header, body and comments" "$(bash "$WL" show 5)" "title: done, not tested
 state: finished
 owner: nora
-requester: doug
+requester: sam
 
 The body.
 

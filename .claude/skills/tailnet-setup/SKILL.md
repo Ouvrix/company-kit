@@ -8,7 +8,7 @@ description: Set up and run the company's own private network on Tailscale (its 
 <Company> owns its private network. You, <Lead name>, the lead agent, set it up and run it. Ouvrix
 is an admin on it, so <Company> can remove Ouvrix at any time.
 
-Doug, 2026-12-20: a person gives an agent configuration access once, with one sign-in or one
+Ouvrix, 2026-12-20: a person gives an agent configuration access once, with one sign-in or one
 approval, and the agent does the rest. Here the lead signs up with its own work account, so most
 companies need **nobody**. A person is needed only when Microsoft or Google stops the sign-up
 (step 1), and then for one approval. `tailnet.sh` beside this file does every step after step 2.

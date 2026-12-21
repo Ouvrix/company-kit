@@ -22,7 +22,7 @@ fail_when: "proof_after is not 0, or a stopped or moved thing is not in the repo
 - **Does:** lists every Claude process and scheduled job with its seat, stops idle strays, moves jobs to the seat with the most room.
 - **Writes:** `<run-state>/seats/room-*`, `<run-state>/jobs/seat-*`, `<run-state>/logs/seats.log`, one result line.
 
-Managing jobs and accounts is part of the lead's duty (Doug, 2026-12-20). Paths: `bin/...` is in the kit folder, the run's working folder.
+Managing jobs and accounts is part of the lead's duty (Ouvrix, 2026-12-20). Paths: `bin/...` is in the kit folder, the run's working folder.
 
 ## Steps
 

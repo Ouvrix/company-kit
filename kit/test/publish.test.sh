@@ -14,6 +14,8 @@ check "publish-kit: exit 0" "$rc" "0"
 has "publish-kit: says what it wrote" "$out" "publish-kit: wrote"
 pub=$tmp/pub
 check "no client name in the public tree" "$(grep -rIilE 'pomdia[l]|newschoole[r]s|neig[e]|bett[y]|drama[ -]llam[a]|celest[e]|céles[t]e' "$pub" | grep -c .)" "0"
+# Ouvrix-internal words: the company repo is all the client's. Bracketed so this file carries none of them.
+check "no Ouvrix-internal name in the public tree" "$(grep -rIilE 'adv[a]lly|\bd[o]ug\b' "$pub" | grep -c .)" "0"
 check "no link in the public tree" "$(find "$pub" -type l | grep -c .)" "0"
 check "README.md and setup.sh at the top" "$([[ -f $pub/README.md && -x $pub/setup.sh ]] && echo yes)" "yes"
 has "placeholders kept" "$(cat "$pub/AGENTS.md")" "<Company>"
@@ -53,10 +55,10 @@ check "publish-plans: indented * box counts as unticked" "$([[ -e $tmp/pp/02-pla
 check "publish-plans: unapproved plan left out" "$([[ -e $tmp/pp/02-plans/04-finished/secret.md ]] && echo yes || echo no)" "no"
 has "publish-plans: says not approved" "$out" "skipped secret.md (not approved)"
 check "public tree: the one approved plan is the only finished plan" "$(find "$pub/02-plans/04-finished" -type f ! -name .gitkeep | sed "s|$pub/||")" "02-plans/04-finished/repo-layout.md"
-check "public tree: the plan is the public copy, with no Advally, ticket, or person's name" "$(grep -ciE 'advally|internal-tickets|IT [0-9]{4}|Doug|Kate|Slack|master-plan' "$pub/02-plans/04-finished/repo-layout.md" || true)" "0"
+check "public tree: the plan is the public copy, with no internal company, ticket, or person's name" "$(grep -ciE 'adv[a]lly|internal-tickets|IT [0-9]{4}|d[o]ug|k[a]te|Slack|master-plan' "$pub/02-plans/04-finished/repo-layout.md" || true)" "0"
 # A public copy in publish/public-plans/ goes instead of the original.
 pubdir=$tmp/tplcopy; mkdir -p "$pubdir/publish/public-plans"; cp "$tpl/publish-plans.sh" "$pubdir/"
-printf '# Orig\nAdvally IT 1234\n' >"$fin/rewritten.md"; printf '# Public\n' >"$pubdir/publish/public-plans/rewritten.md"
+printf '# Orig\nInternal IT 1234\n' >"$fin/rewritten.md"; printf '# Public\n' >"$pubdir/publish/public-plans/rewritten.md"
 echo rewritten.md >"$tmp/approved2.txt"
 bash "$pubdir/publish-plans.sh" "$tmp/pp2" "$fin" "$tmp/approved2.txt" >/dev/null 2>&1
 check "publish-plans: the public copy goes, not the original" "$(cat "$tmp/pp2/02-plans/04-finished/rewritten.md")" "# Public"
