@@ -1,6 +1,6 @@
 # Plans
 
-A plan moves through four folders, in order, as its work moves:
+A plan moves through four folders, in order, as its work moves (Ouvrix, 2026-12-19):
 
 | Folder | A plan is here while |
 |---|---|

@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jobs</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #1a7f37; --warn: #b08800; --fail: #cf222e; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 960px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: 13px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+  button { font: inherit; font-size: 13px; padding: 3px 8px; margin: 0 4px 4px 0; cursor: pointer; }
+  form { display: grid; gap: 8px; max-width: 560px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+  label { display: grid; gap: 2px; font-size: 13px; }
+  input, select, textarea { font: inherit; padding: 4px 6px; }
+  textarea { min-height: 96px; }
+  #notice { min-height: 1.4em; margin: 8px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Jobs</h1>
+<p class="muted">Your company's AI coworkers and their scheduled jobs, from the Ouvrix Board. <span id="fresh"></span></p>
+<p id="notice" role="status"></p>
+<div id="list"><p class="muted">Loading…</p></div>
+
+<h2 id="form-title">Add a job</h2>
+<form id="job-form">
+  <input type="hidden" name="mode" value="add">
+  <label>Coworker <select name="coworker" required></select></label>
+  <label id="key-label">Key (lowercase letters, digits and dashes; it cannot change) <input name="key" pattern="[a-z0-9][a-z0-9-]*" maxlength="80"></label>
+  <label>Title <input name="title" maxlength="80"></label>
+  <label>Schedule (five-field cron, e.g. 0 7 * * 1-5) <input name="cron"></label>
+  <label>Time zone <input name="timezone" placeholder="America/Toronto"></label>
+  <label>Steps (numbered, one per line: "1. …") <textarea name="prompt"></textarea></label>
+  <p class="muted" id="edit-hint" hidden>A box left empty stays as it is.</p>
+  <div><button type="submit" id="submit">Add job</button><button type="button" id="cancel" hidden>Cancel</button></div>
+</form>
+
+<script>
+// The Ouvrix jobs page (Ouvrix/ouvrix#573). Every value from the connector is set with textContent,
+// never as markup. The page calls only the tools declared in capabilities.json beside it.
+const SERVER = 'Ouvrix Board';
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; return e; };
+let mcp = null;
+let coworkers = [];
+
+function notice(text, cls) { const n = $('notice'); n.textContent = text || ''; n.className = cls || ''; }
+
+function payloadOf(result) {
+  if (result && result.payload != null) return typeof result.payload === 'string' ? JSON.parse(result.payload) : result.payload;
+  const block = result && Array.isArray(result.content) && result.content.find((c) => c.type === 'text');
+  return block ? JSON.parse(block.text) : null;
+}
+
+function errorText(err) {
+  const m = (err && (err.message || err.error || err.code)) || String(err);
+  return typeof m === 'string' ? m : 'The Board refused that.';
+}
+
+function render(data) {
+  coworkers = (data && Array.isArray(data.coworkers)) ? data.coworkers : [];
+  const list = $('list');
+  list.replaceChildren();
+  if (!coworkers.length) { list.append(el('p', 'No AI coworkers yet. Add one in the Ouvrix app.', 'muted')); }
+  for (const c of coworkers) {
+    list.append(el('h2', c.works_for ? `${c.coworker} (works for ${c.works_for})` : c.coworker));
+    const jobs = Array.isArray(c.jobs) ? c.jobs : [];
+    if (!jobs.length) { list.append(el('p', 'No jobs yet.', 'muted')); continue; }
+    const table = el('table');
+    const head = el('tr');
+    for (const h of ['Job', 'Last run', '']) head.append(el('th', h));
+    table.append(head);
+    for (const j of jobs) {
+      const tr = el('tr');
+      const name = el('td');
+      name.append(el('div', j.title || j.job));
+      name.append(el('div', j.job, 'muted'));
+      tr.append(name);
+      const last = el('td');
+      if (j.last_heartbeat) {
+        const s = j.last_heartbeat.status;
+        last.append(el('div', `${s === 'ok' ? 'OK' : s === 'warn' ? 'Warning' : s === 'fail' ? 'Failed' : s} · ${j.last_heartbeat.at}`, ['ok', 'warn', 'fail'].includes(s) ? s : ''));
+        if (j.last_heartbeat.note) last.append(el('div', j.last_heartbeat.note, 'muted'));
+      } else last.append(el('span', 'No run yet', 'muted'));
+      tr.append(last);
+      const act = el('td');
+      for (const [label, tool] of [['Run now', 'run_job'], ['Pause', 'pause_job'], ['Resume', 'resume_job']]) {
+        const b = el('button', label);
+        b.type = 'button';
+        b.addEventListener('click', () => act_(tool, c.key, j.job, label, b));
+        act.append(b);
+      }
+      const edit = el('button', 'Edit');
+      edit.type = 'button';
+      edit.addEventListener('click', () => openEdit(c, j));
+      act.append(edit);
+      tr.append(act);
+      table.append(tr);
+    }
+    list.append(table);
+  }
+  const sel = document.querySelector('select[name=coworker]');
+  const keep = sel.value;
+  sel.replaceChildren();
+  for (const c of coworkers) { const o = el('option', c.coworker); o.value = `key:${c.key}`; sel.append(o); }
+  if (keep) sel.value = keep;
+}
+
+async function refresh() {
+  try { render(payloadOf(await mcp.callTool(SERVER, 'my_coworkers', {}))); } catch (e) { notice(errorText(e), 'fail'); }
+}
+
+async function act_(tool, coworkerKey, job, label, button) {
+  if (!mcp) return;
+  button.disabled = true;
+  notice(`${label}: sending…`);
+  try {
+    const r = payloadOf(await mcp.callTool(SERVER, tool, { coworker: `key:${coworkerKey}`, job }));
+    notice(tool === 'run_job' ? `Run requested${r && r.state ? ` (${r.state})` : ''}. The coworker picks it up on its next run.` : `${label}: done.`, 'ok');
+    await refresh();
+  } catch (e) { notice(`${label}: ${errorText(e)}`, 'fail'); }
+  button.disabled = false;
+}
+
+function openEdit(c, j) {
+  const f = $('job-form');
+  f.reset();
+  f.mode.value = 'edit';
+  f.coworker.value = `key:${c.key}`;
+  f.coworker.disabled = true;
+  f.key.value = j.job;
+  f.key.disabled = true;
+  f.title.value = j.title || '';
+  $('form-title').textContent = `Edit ${j.title || j.job}`;
+  $('submit').textContent = 'Save';
+  $('edit-hint').hidden = false;
+  $('cancel').hidden = false;
+  f.scrollIntoView({ behavior: 'smooth' });
+}
+
+function closeEdit() {
+  const f = $('job-form');
+  f.reset();
+  f.mode.value = 'add';
+  f.coworker.disabled = false;
+  f.key.disabled = false;
+  $('form-title').textContent = 'Add a job';
+  $('submit').textContent = 'Add job';
+  $('edit-hint').hidden = true;
+  $('cancel').hidden = true;
+}
+
+$('cancel').addEventListener('click', closeEdit);
+$('job-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  if (!mcp) return;
+  const f = ev.target;
+  const editing = f.mode.value === 'edit';
+  const input = { coworker: f.coworker.value };
+  for (const k of ['title', 'cron', 'timezone', 'prompt']) { const v = f[k].value.trim(); if (v) input[k] = v; }
+  if (editing) input.job = f.key.value;
+  else {
+    input.key = f.key.value.trim();
+    if (!input.key || !input.title || !input.cron || !input.prompt) { notice('Add a job needs a key, a title, a schedule and steps.', 'fail'); return; }
+  }
+  $('submit').disabled = true;
+  try {
+    await mcp.callTool(SERVER, editing ? 'update_job' : 'create_job', input);
+    notice(editing ? 'Saved. The coworker picks it up at its next run.' : 'Job added. The coworker sets it up at its next run, or from its launch page in the Ouvrix app.', 'ok');
+    closeEdit();
+    await refresh();
+  } catch (e) { notice(errorText(e), 'fail'); }
+  $('submit').disabled = false;
+});
+
+(async () => {
+  try { mcp = window.claude ? await window.claude.use('mcp') : null; } catch { mcp = null; }
+  if (!mcp) {
+    $('list').replaceChildren(el('p', 'This page needs the Ouvrix Board connector. Connect it in Claude (Settings › Connectors), then open the page again.', 'muted'));
+    $('job-form').hidden = true;
+    $('form-title').hidden = true;
+    return;
+  }
+  mcp.watchTool(SERVER, 'my_coworkers', {}, (event) => {
+    if (event.type === 'data') {
+      try { render(payloadOf(event.result)); } catch (e) { notice(errorText(e), 'fail'); }
+      const at = event.cache && event.cache.storedAt;
+      $('fresh').textContent = at ? `Updated ${new Date(at).toLocaleString()}.` : '';
+    } else if (event.type === 'error') notice(errorText(event.error || event), 'fail');
+  }, { refetchInterval: 60000 });
+})();
+</script>
+</body>
+</html>

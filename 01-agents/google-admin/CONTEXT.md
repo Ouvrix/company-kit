@@ -59,3 +59,7 @@ a deleted key 30 days to undelete. Sources, read 2026-12-20:
 ## Jobs
 
 - `jobs/provision-key/`: on request, one named key restricted to one API, stored in 1Password.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.

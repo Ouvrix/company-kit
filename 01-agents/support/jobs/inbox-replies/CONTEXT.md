@@ -2,6 +2,9 @@
 key: inbox-replies
 name: "Inbox replies: answer or draft a reply to each new customer mail"
 owner: support
+objective: "Every customer mail gets an answer or a draft reply within four days"
+used_by: "the support team"
+enabled: true
 trigger: "on demand until the company turns support on: the lead runs bin/run-job.sh inbox-replies. To put it on a timer, set schedule: to five cron fields and run bin/install-timers.sh --apply"
 schedule: ""
 check: ""

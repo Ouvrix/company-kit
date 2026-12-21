@@ -26,3 +26,7 @@ the same failure does not cost the team twice.
 
 - `jobs/qa-gate/`: test finished work live.
 - `jobs/retro/`: the three costliest causes, each with a proposed fix.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.

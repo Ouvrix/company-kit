@@ -2,6 +2,9 @@
 key: retro
 name: "Retro: find the three causes that cost the most, and propose each fix as a pull request"
 owner: retro
+objective: "The three causes that cost the most each get a fix in a pull request"
+used_by: "the Director of the AI"
+enabled: true
 trigger: "schedule: checked every hour; the check starts the model once a week, when a job has failed twice running, and when a scheduled job has written nothing for a week"
 schedule: "30 * * * *"
 check: "bin/retro-check.sh"

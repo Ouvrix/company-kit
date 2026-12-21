@@ -15,39 +15,57 @@ export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/b
 conf_load() {
   local line key val
   CLIENT_SLUG="" LEAD_NAME="" DIRECTOR="" REPO_DIR="" BRANCH=main LEAD_DIR="" STATE_DIR=$HOME/.coworker
-  TIMEZONE=America/Toronto CLAUDE_BIN=claude CLAUDE_CONFIG_DIR=""
+  TIMEZONE=America/Toronto CLAUDE_BIN=claude CLAUDE_CONFIG_DIR="" CLAUDE_CONFIG_DIR_BACKUP=""
   MODEL_ROUTINE=sonnet MODEL_HEAVY=opus MODEL_LEAD=opus LEAD_PERMISSION_MODE=acceptEdits
   ALLOWED_TOOLS="Bash Read Edit Write Grep Glob WebFetch" DENIED_TOOLS=""
   MAX_MODEL_RUNS_PER_DAY=60 MAX_WORKERS=4 WORKER_TIMEOUT=90m MONEY_JOB=""
   WORKLIST_ADAPTER=github GITHUB_REPO="" LITETRACKER_PROJECT="" TRELLO_BOARD="" BOARD_URL="" TEAMS="" ASK_DAYS=3
   LITETRACKER_TOKEN_FILE="" LITETRACKER_TOKEN_CMD="" CLOSE_STOPS_AT=accepted
-  LEAD_SESSION="" LEAD_EXTRA_ARGS="" LEAD_START_PROMPT_FILE="" LEAD_REMOTE_NAME=""
+  MACHINE_KEY="" MACHINE_TOKEN_FILE="" MACHINE_TOKEN_CMD=""
+  MACHINE_ROLE=employee LEAD_SESSION="" LEAD_EXTRA_ARGS="" LEAD_START_PROMPT_FILE="" LEAD_REMOTE_NAME=""
   [[ -r $KIT_CONF ]] || { echo "kit: no $KIT_CONF. Copy kit.conf.example to kit.conf and fill it in." >&2; return 2; }
+  local conf
+  # kit.conf.local is this machine's own file, untracked, read after kit.conf so it wins: MACHINE_KEY,
+  # MACHINE_ROLE and the Claude paths (S11.3). The file may be absent.
+  for conf in "$KIT_CONF" "$KIT_CONF.local"; do
+  [[ -r $conf ]] || continue
   while IFS= read -r line || [[ -n $line ]]; do
     case $line in '' | '#'*) continue ;; esac
     key=${line%%=*}; val=${line#*=}
-    case $val in *[\'\"\`\$\\]*) echo "kit: $key in $KIT_CONF holds a quote, backtick, dollar sign or backslash" >&2; return 2 ;; esac
+    case $val in *[\'\"\`\$\\]*) echo "kit: $key in $conf holds a quote, backtick, dollar sign or backslash" >&2; return 2 ;; esac
     # shellcheck disable=SC2088 # a literal ~/ from the file, expanded by hand
     case $val in "~/"*) val=$HOME/${val#\~/} ;; "~") val=$HOME ;; esac
     case $key in
     CLIENT_SLUG | LEAD_NAME | DIRECTOR | REPO_DIR | BRANCH | LEAD_DIR | STATE_DIR | TIMEZONE | CLAUDE_BIN | \
-      CLAUDE_CONFIG_DIR | MODEL_ROUTINE | MODEL_HEAVY | MODEL_LEAD | LEAD_PERMISSION_MODE | ALLOWED_TOOLS | DENIED_TOOLS | \
+      CLAUDE_CONFIG_DIR | CLAUDE_CONFIG_DIR_BACKUP | MODEL_ROUTINE | MODEL_HEAVY | MODEL_LEAD | LEAD_PERMISSION_MODE | ALLOWED_TOOLS | DENIED_TOOLS | \
       MAX_MODEL_RUNS_PER_DAY | MAX_WORKERS | WORKER_TIMEOUT | MONEY_JOB | WORKLIST_ADAPTER | GITHUB_REPO | LITETRACKER_PROJECT | \
       TRELLO_BOARD | BOARD_URL | TEAMS | ASK_DAYS | LITETRACKER_TOKEN_FILE | LITETRACKER_TOKEN_CMD | CLOSE_STOPS_AT | \
-      LEAD_SESSION | LEAD_EXTRA_ARGS | LEAD_START_PROMPT_FILE | LEAD_REMOTE_NAME) printf -v "$key" '%s' "$val" ;;
-    *) echo "kit: unknown line in $KIT_CONF: $key" >&2; return 2 ;;
+      MACHINE_KEY | MACHINE_TOKEN_FILE | MACHINE_TOKEN_CMD | \
+      MACHINE_ROLE | LEAD_SESSION | LEAD_EXTRA_ARGS | LEAD_START_PROMPT_FILE | LEAD_REMOTE_NAME) printf -v "$key" '%s' "$val" ;;
+    *) echo "kit: unknown line in $conf: $key" >&2; return 2 ;;
     esac
-  done <"$KIT_CONF"
+  done <"$conf"
+  done
   [[ $CLIENT_SLUG =~ ^[a-z][a-z0-9-]*$ ]] || { echo "kit: CLIENT_SLUG must be lower-case letters, digits and hyphens" >&2; return 2; }
   [[ $WORKLIST_ADAPTER =~ ^[a-z][a-z0-9-]*$ ]] || { echo "kit: WORKLIST_ADAPTER must name a file in adapters/" >&2; return 2; }
   [[ $MAX_MODEL_RUNS_PER_DAY =~ ^[0-9]+$ && $MAX_WORKERS =~ ^[0-9]+$ && $ASK_DAYS =~ ^[0-9]+$ ]] ||
     { echo "kit: MAX_MODEL_RUNS_PER_DAY, MAX_WORKERS and ASK_DAYS must be whole numbers" >&2; return 2; }
   [[ $WORKER_TIMEOUT =~ ^[1-9][0-9]*m?$ ]] || { echo "kit: WORKER_TIMEOUT must be whole minutes, such as 90m" >&2; return 2; }
   [[ $CLOSE_STOPS_AT == accepted || $CLOSE_STOPS_AT == delivered ]] || { echo "kit: CLOSE_STOPS_AT must be accepted or delivered" >&2; return 2; }
+  [[ $MACHINE_ROLE == employee || $MACHINE_ROLE == always-on ]] || { echo "kit: MACHINE_ROLE must be employee or always-on" >&2; return 2; }
   [[ -z $LEAD_SESSION || $LEAD_SESSION =~ ^[A-Za-z0-9_-]+$ ]] || { echo "kit: LEAD_SESSION must be letters, digits, - and _" >&2; return 2; }
   [[ -n $REPO_DIR ]] || { echo "kit: REPO_DIR is empty in $KIT_CONF" >&2; return 2; }
   [[ -n $LEAD_DIR ]] || LEAD_DIR=$REPO_DIR
   export GITHUB_REPO LITETRACKER_PROJECT LITETRACKER_TOKEN_FILE LITETRACKER_TOKEN_CMD TRELLO_BOARD BOARD_URL TIMEZONE
+}
+
+# seat_dir <primary|backup>: the Claude sign-in folder of that seat ("" is Claude's default).
+seat_dir() { if [[ $1 == backup ]]; then printf '%s\n' "$CLAUDE_CONFIG_DIR_BACKUP"; else printf '%s\n' "$CLAUDE_CONFIG_DIR"; fi; }
+# job_seat <key>: primary or backup. `bin/seats.sh move` writes <state>/jobs/seat-<key>; with no
+# file, or a backup that kit.conf no longer names, the job runs on the primary seat (#600).
+job_seat() {
+  local s; s=$(head -n 1 "$STATE_DIR/jobs/seat-$1" 2>/dev/null)
+  if [[ $s == backup && -n $CLAUDE_CONFIG_DIR_BACKUP ]]; then echo backup; else echo primary; fi
 }
 
 now_iso() { date -u +%FT%TZ; }
@@ -112,6 +130,16 @@ job_files() {
 fm() {
   awk -v k="$1" 'NR==1 && /^---/ { f = 1; next } f && /^---/ { exit }
     f && index($0, k ":") == 1 { sub("^" k ":[ ]*", ""); gsub(/^"|"$/, ""); print; exit }' "$2"
+}
+
+# job_machine_ok <job file>: 0 when the job may run on this machine. A job whose `machine:` names
+# another machine, or any machine when this one has no key (MACHINE_KEY, else the host name), is not this machine's (S11.3).
+# A job with no `machine:` is unassigned and runs wherever it is installed.
+job_machine_ok() {
+  local m me; m=$(fm machine "$1")
+  # An empty MACHINE_KEY means the lower-case host name, as heartbeat.sh reads it.
+  me=${MACHINE_KEY:-$(hostname -s 2>/dev/null | tr '[:upper:]' '[:lower:]')}
+  [[ -z $m || $m == "$me" ]]
 }
 
 # free_gb <folder>: whole gigabytes free on the folder's disk. KIT_FREE_GB overrides it in tests.

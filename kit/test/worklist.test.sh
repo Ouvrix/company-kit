@@ -34,18 +34,18 @@ T=$'\t'
 
 # Now is Monday 2026-12-14 17:00Z (12:00 Toronto); with ASK_DAYS=3 the cutoff is Wednesday 2026-12-09 17:00Z.
 cat >"$FIX/issues.json" <<'J'
-[{"number":1,"title":"plain work","labels":[{"name":"owner:alex"}],"comments":[]},
- {"number":2,"title":"never asked","labels":[{"name":"blocked"},{"name":"owner:alex"}],"comments":[{"body":"waiting on the vendor","createdAt":"2026-12-12T10:00:00Z"}]},
- {"number":3,"title":"asked Thursday","labels":[{"name":"blocked"},{"name":"owner:alex"}],"comments":[{"body":"Note.\nAsked: Dana, https://example.com/t/1\nmore","createdAt":"2026-12-10T15:00:00Z"}]},
+[{"number":1,"title":"plain work","labels":[{"name":"owner:kate"}],"comments":[]},
+ {"number":2,"title":"never asked","labels":[{"name":"blocked"},{"name":"owner:kate"}],"comments":[{"body":"waiting on the vendor","createdAt":"2026-12-12T10:00:00Z"}]},
+ {"number":3,"title":"asked Thursday","labels":[{"name":"blocked"},{"name":"owner:kate"}],"comments":[{"body":"Note.\nAsked: Dana, https://example.com/t/1\nmore","createdAt":"2026-12-10T15:00:00Z"}]},
  {"number":4,"title":"asked long ago","labels":[{"name":"blocked"},{"name":"owner:nora"}],"comments":[{"body":"Asked: Dana, id: 1765000000.000100","createdAt":"2026-12-01T15:00:00Z"}]},
  {"number":5,"title":"asked long ago, chased Friday","labels":[{"name":"blocked"},{"name":"owner:nora"}],"comments":[{"body":"Asked: Dana, id=abc123","createdAt":"2026-12-01T15:00:00Z"},{"body":"Chased: Dana, https://example.com/t/2","createdAt":"2026-12-11T15:00:00Z"}]},
- {"number":6,"title":"asked with no link","labels":[{"name":"blocked"},{"name":"owner:alex"}],"comments":[{"body":"Asked: Dana on the phone","createdAt":"2026-12-12T10:00:00Z"}]},
- {"number":7,"title":"asked in mid-line","labels":[{"name":"blocked"},{"name":"owner:alex"}],"comments":[{"body":"I Asked: https://example.com/t/3","createdAt":"2026-12-12T10:00:00Z"}]},
- {"number":8,"title":"parked with an owner","labels":[{"name":"parked"},{"name":"owner:alex"}],"comments":[]},
+ {"number":6,"title":"asked with no link","labels":[{"name":"blocked"},{"name":"owner:kate"}],"comments":[{"body":"Asked: Dana on the phone","createdAt":"2026-12-12T10:00:00Z"}]},
+ {"number":7,"title":"asked in mid-line","labels":[{"name":"blocked"},{"name":"owner:kate"}],"comments":[{"body":"I Asked: https://example.com/t/3","createdAt":"2026-12-12T10:00:00Z"}]},
+ {"number":8,"title":"parked with an owner","labels":[{"name":"parked"},{"name":"owner:kate"}],"comments":[]},
  {"number":9,"title":"parked with no owner","labels":[{"name":"parked"}],"comments":[]},
  {"number":10,"title":"no labels","labels":[],"comments":[]},
  {"number":11,"title":"done, not tested","labels":[{"name":"finished"},{"name":"owner:nora"}],"comments":[]},
- {"number":12,"title":"tested, not accepted","labels":[{"name":"finished"},{"name":"delivered"},{"name":"owner:alex"}],"comments":[]}]
+ {"number":12,"title":"tested, not accepted","labels":[{"name":"finished"},{"name":"delivered"},{"name":"owner:kate"}],"comments":[]}]
 J
 export WL_NOW; WL_NOW=$(at 2026-12-14T17:00:00Z)
 
@@ -76,7 +76,7 @@ check "open-count: exit 0" "$rc" "0"
 out=$(bash "$WL" list blocked); rc=$?
 check "list blocked: ids" "$(cut -f1 <<<"$out" | tr '\n' ' ')" "2 3 4 5 6 7 count: 6 "
 check "list: exit 0 whatever the count" "$rc" "0"
-check "list: id state owner title" "$(bash "$WL" list delivered)" "12${T}delivered${T}alex${T}tested, not accepted
+check "list: id state owner title" "$(bash "$WL" list delivered)" "12${T}delivered${T}kate${T}tested, not accepted
 count: 1"
 check "list all nora: by owner" "$(bash "$WL" list all nora | cut -f1,2 | tr '\t\n' ' ;')" "4 blocked;5 blocked;11 finished;count: 3;"
 check "list all -: items with no owner" "$(bash "$WL" list all - | cut -f1 | tr '\n' ' ')" "9 10 count: 2 "
@@ -93,12 +93,12 @@ check "open-count at 0" "$(bash "$WL" open-count)" "open: 0"
 # --- show
 cat >"$FIX/issue-3.json" <<'J'
 {"title":"asked Thursday","body":"Please confirm the price.\n**Done when:** the price is on the page.","state":"OPEN","author":{"login":"dana"},
- "labels":[{"name":"blocked"},{"name":"owner:alex"}],
+ "labels":[{"name":"blocked"},{"name":"owner:kate"}],
  "comments":[{"author":{"login":"alex"},"createdAt":"2026-12-10T15:00:00Z","body":"Asked: Dana, https://example.com/t/1"}]}
 J
 check "show: header, body, then comments" "$(bash "$WL" show 3)" "title: asked Thursday
 state: blocked
-owner: alex
+owner: kate
 requester: dana
 
 Please confirm the price.
@@ -126,9 +126,9 @@ check "set-state open: removes the four state labels" "$(calls)" "issue edit 3 -
 # --- set-owner
 check "set-owner: prints" "$(bash "$WL" set-owner 3 nora)" "owner: 3 nora"
 check "set-owner: makes the label, then swaps it" "$(calls)" "label create owner:nora -R example/work
-issue edit 3 -R example/work --remove-label owner:alex --add-label owner:nora"
-bash "$WL" set-owner 3 alex >/dev/null
-check "set-owner to the same owner: adds only" "$(calls | tail -n 1)" "issue edit 3 -R example/work --add-label owner:alex"
+issue edit 3 -R example/work --remove-label owner:kate --add-label owner:nora"
+bash "$WL" set-owner 3 kate >/dev/null
+check "set-owner to the same owner: adds only" "$(calls | tail -n 1)" "issue edit 3 -R example/work --add-label owner:kate"
 
 # --- close and create
 check "close: prints one line, and not gh's own (#464 fix 9)" "$(bash "$WL" close 3 "duplicate of 2" 2>&1)" "closed: 3"
@@ -278,7 +278,7 @@ check "pm-check: exit 2 when the work list can't be read" "$rc" "2"
 cp "$FIX/full.json" "$FIX/issues.json"
 out=$(bash "$kit_src/bin/lead-check.sh"); rc=$?
 check "lead-check: open count first, exit 1" "$(head -n 1 <<<"$out") $rc" "open: 12 1"
-has "lead-check: lists what waits to be accepted" "$out" "12${T}delivered${T}alex${T}tested, not accepted"
+has "lead-check: lists what waits to be accepted" "$out" "12${T}delivered${T}kate${T}tested, not accepted"
 echo '[]' >"$FIX/issues.json"
 out=$(bash "$kit_src/bin/lead-check.sh"); rc=$?
 check "lead-check: an empty list still starts the lead, for the goals" "$(head -n 1 <<<"$out") $rc" "open: 0 1"

@@ -18,8 +18,11 @@ check "the numbered folders, with no gap" "$(find "$co" -mindepth 1 -maxdepth 1 
   "00-company 01-agents 02-plans 03-work 04-memory 05-knowledge "
 check "no link anywhere in the new folder" "$(find "$co" -type l | grep -c .)" "0"
 check "skills live in .claude/skills/" "$([[ -f $co/.claude/skills/add-a-job/SKILL.md ]] && echo yes)" "yes"
+check "specs live in 00-company/specs/" "$([[ -f $co/00-company/specs/README.md ]] && echo yes)" "yes"
+has "add-a-job says to update the spec first" "$(cat "$co/.claude/skills/add-a-job/SKILL.md")" "update \`00-company/specs/<person>.md\` first"
 check "the tailnet-setup skill arrives, script runnable" "$([[ -f $co/.claude/skills/tailnet-setup/SKILL.md && -x $co/.claude/skills/tailnet-setup/tailnet.sh ]] && echo yes)" "yes"
 has "  with the company's name filled in" "$(cat "$co/.claude/skills/tailnet-setup/SKILL.md")" "Acme owns its private network"
+check "the run-workers skill arrives, script runnable" "$([[ -f $co/.claude/skills/run-workers/SKILL.md && -x $co/.claude/skills/run-workers/run-workers.sh ]] && echo yes)" "yes"
 check "no 02-skills/ and no .agents/" "$(find "$co" -maxdepth 1 \( -name 02-skills -o -name .agents \) | grep -c .)" "0"
 check "the kit has no jobs/ folder" "$([[ -e $co/kit/jobs ]] && echo present || echo none)" "none"
 check "the template's own README and script stay out" "$(find "$co" -maxdepth 1 \( -name README.md -o -name new-company.sh \) | grep -c .)" "0"
@@ -35,7 +38,7 @@ hasnt "no file names the old numbers" "$(grep -rlE '03-plans|04-work|05-memory|0
 KIT_DIR=$co/kit . "$kit_src/lib/common.sh"
 keys=$(job_files "$co" "$co/kit" 2>&1 | sed 's|/CONTEXT.md$||; s|.*/||' | sort | tr '\n' ' ')
 check "every job is found, each once" "$keys" \
-  "inbox-replies lead-follow-up lead-loop medic pm-pass provision-key qa-gate retro social-week "
+  "inbox-replies lead-follow-up lead-loop medic memory-pass pm-pass provision-key qa-gate retro seat-pass social-week "
 check "job_file: pm-pass is in the lead's jobs" "$(job_file "$co" "$co/kit" pm-pass)" "$co/01-agents/lead/jobs/pm-pass/CONTEXT.md"
 
 # A folder that already holds files is refused.

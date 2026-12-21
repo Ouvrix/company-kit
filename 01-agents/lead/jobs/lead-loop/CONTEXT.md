@@ -2,6 +2,9 @@
 key: lead-loop
 name: "Lead loop: close work, test it, ship it, and check every reason work is waiting"
 owner: lead
+objective: "Work does not sit: finished items are tested and shipped, and every reason work is waiting is named"
+used_by: "the Director of the AI"
+enabled: true
 trigger: "schedule: weekdays every 20 minutes, 08:00 to 17:40; the check reads the live numbers and always starts the run"
 schedule: "*/20 8-17 * * 1-5"
 check: "bin/lead-check.sh"

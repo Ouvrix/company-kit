@@ -1,0 +1,18 @@
+name: job-check
+
+# S11.2: a job file with no `objective` or no `proof` fails this check, so the pull request can't
+# merge. The same rule run-job.sh applies before it starts a model (kit/bin/job-lint.sh).
+on:
+  pull_request:
+    paths:
+      - '01-agents/**/jobs/**'
+      - 'kit/bin/job-lint.sh'
+      - '.github/workflows/job-check.yml'
+
+jobs:
+  job-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every job file has an objective and a proof
+        run: bash kit/bin/job-lint.sh

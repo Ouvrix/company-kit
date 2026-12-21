@@ -6,5 +6,7 @@ marked `superseded <date>`, never deleted. Rules are not memory: a rule is added
 request to a role or job file.
 
 Agents write only to their own file in `_inbox/`. The rest of this folder changes through the
-nightly memory pass, which is not installed until it passes its proof test; until then, the lead
-folds inbox notes into topic files by pull request.
+nightly memory pass (`01-agents/lead/jobs/memory-pass/`), which is not installed until it passes its
+proof test: one night's pull request accepted by a reviewer. Until then, the lead runs that job by
+hand. People and preferences go to Honcho; exact company facts go into topic files here. Folded
+notes move to `_inbox/archive/`.

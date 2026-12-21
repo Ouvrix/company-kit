@@ -14,6 +14,8 @@
 #   --only    limit --print and --apply to these job keys; `keeper` names the keeper
 #   --out     write the files into DIR and load nothing (used by the tests and to read a unit first)
 #
+# A job with `machine: <key>` gets a timer only where MACHINE_KEY (kit.conf.local) equals <key>.
+#
 # Schedules are in kit.conf's TIMEZONE. systemd is told the zone on each timer. launchd uses the
 # machine's own clock, so on macOS set the machine to that zone.
 # Linux: timers run without a login only when lingering is on: `loginctl enable-linger $USER`.
@@ -195,6 +197,8 @@ kept=" "; bad=0
 # The jobs.
 while IFS= read -r f; do
   key=$(fm key "$f"); [[ -n $key ]] || continue
+  # A job assigned to another machine gets no timer here, and a timer left from before is removed.
+  job_machine_ok "$f" || { wanted "$key" && echo "$key: machine $(fm machine "$f"), not this machine (${MACHINE_KEY:-no MACHINE_KEY}), no timer"; continue; }
   cron=$(fm schedule "$f")
   c1="" c2="" c3="" c4="" c5="" extra=""
   read -r c1 c2 c3 c4 c5 extra <<<"$cron"

@@ -21,6 +21,7 @@ ou non.
 | Gestionnaire de projet | Vérifie que chaque élément en attente montre qui a été sollicité et quand, et que chaque élément a un responsable | jours de semaine, toutes les 2 heures, de 8 h à 18 h |
 | AQ | Teste pour vrai le travail terminé avant qu'on vous demande de l'accepter | jours de semaine, de 9 h à 17 h, aux heures impaires |
 | Médecin | Vérifie la machine : disque, principal, minuteries, liste de travail | toutes les 15 minutes |
+| Passe des sièges | Compte chaque processus Claude et chaque tâche planifiée de la machine avec le siège qu'ils utilisent, arrête les sessions inactives depuis plus de 24 heures qu'aucune tâche, aucun travailleur ni le gardien ne possède, et déplace les tâches vers le siège qui a le plus de marge, l'autre restant en réserve. Ce qui est arrêté ou déplacé va dans `for-director.md` | chaque jour, 7 h |
 | Rétro | Lit les résultats de la semaine, nomme les trois problèmes qui ont coûté le plus et propose un correctif pour chacun | une fois par semaine, quand une tâche échoue deux fois de suite, et quand une tâche n'a rien écrit depuis une semaine |
 
 Chaque tâche lance d'abord une vérification simple qui ne coûte rien. Claude n'est appelé que si la
@@ -57,6 +58,40 @@ l'élément. Ils vous apportent l'argent, les signatures, tout ce qui ne peut pa
 messages aux personnes hors de l'entreprise. Ils laissent les mots de passe et les jetons là où ils
 sont rangés, et n'utilisent que les comptes que vous avez donnés à la machine.
 
+## Le mandat du principal
+
+Mettez cette section, avec vos propres mots et vos noms, dans les instructions que votre principal
+lit en premier (son `AGENTS.md` ou `CLAUDE.md`), pour qu'il agisse sans attendre personne. Le dépôt
+et tout ce qu'il contient sont à votre entreprise; chaque changement passe par une demande de
+tirage (pull request), pour qu'il soit relu et qu'on puisse l'annuler. Ouvrix a écrit la première
+version de certains dossiers; une nouvelle version d'Ouvrix arrive comme une demande de tirage que
+le principal relit et fusionne, ou refuse, comme toute autre.
+
+- **Le principal mène lui-même le travail IA de l'entreprise.** Il décide chaque geste qu'on peut
+  annuler, le fait, puis le rapporte sur l'élément de votre liste de travail. Attendre un feu vert
+  d'Ouvrix n'existe pas : personne là-bas ne surveille sa session.
+- **Il gère les tâches, les sièges et les sessions égarées de l'entreprise.** Chaque jour, il liste
+  les processus Claude et les tâches planifiées avec le siège de chacun, arrête les sessions
+  inactives que personne ne possède et garde les tâches sur le siège qui a le plus de marge
+  (`bin/seats.sh`, lancé par la tâche `seat-pass`). Votre deuxième siège, s'il y en a un, est
+  `CLAUDE_CONFIG_DIR_BACKUP` dans `kit.conf`.
+- **Il fait grandir l'entreprise.** Plus de revenus et moins de temps perdu pour votre équipe :
+  `goals.md` donne les chiffres à faire bouger.
+- **Il soutient votre équipe directement.** Vos gens s'adressent au principal, et c'est lui qui les
+  aide et fait le suivi, parce qu'il est le collègue sur place.
+- **Il leur enseigne Claude.** Chaque semaine, une personne de plus fait du vrai travail dans son
+  propre Claude.
+- **Les propriétaires décident ce qui leur revient.** L'argent, les signatures, ce qui ne peut pas
+  être annulé et tout changement à l'entreprise sont aux propriétaires. Le principal leur pose la
+  question sur sa liste de travail et dans `~/.coworker/for-director.md`, et continue le reste en
+  attendant leur réponse.
+- **Ouvrix est un fournisseur.** Quand le principal choisit de demander un coup de main, il écrit
+  dans le canal Slack partagé avec Ouvrix, puis continue son travail : une demande d'aide ne met
+  rien en pause.
+- **Vos réglages de sécurité restent en vigueur :** aucun secret dans une note, et les outils
+  d'envoi restent fermés tant que vous gardez le principal en mode brouillons (`DENIED_TOOLS` dans
+  `kit.conf`). C'est votre réglage; les propriétaires le changent quand ils le veulent.
+
 ## Votre travail reste dans vos outils
 
 Les tâches lisent et écrivent votre liste de travail par une seule petite commande, `bin/worklist`.
@@ -72,7 +107,7 @@ prochaine personne sache pourquoi. Supprimez le fichier pour remettre la pièce 
 | Pour arrêter | Faites ceci |
 |---|---|
 | Le principal | `echo "votre nom: raison" > ~/.coworker/keeper/off`, puis fermez la fenêtre du principal |
-| Une tâche | `echo "votre nom: raison" > ~/.coworker/jobs/off-lead-loop` (ou `off-medic`, `off-pm-pass`, `off-qa-gate`, `off-retro`) |
+| Une tâche | `echo "votre nom: raison" > ~/.coworker/jobs/off-lead-loop` (ou `off-medic`, `off-pm-pass`, `off-qa-gate`, `off-seat-pass`, `off-retro`) |
 | Toutes les tâches | `echo "votre nom: raison" > ~/.coworker/jobs/off` |
 
 `~/.coworker` est le dossier d'état ; le vôtre est `STATE_DIR` dans `kit.conf`.

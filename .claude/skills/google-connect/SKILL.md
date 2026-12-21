@@ -5,7 +5,7 @@ description: Connect the company's Google Cloud to its lead agent with one conse
 
 # Google connect: one click by a person, the rest by the agent
 
-Ouvrix's rule: a person gives an agent configuration access once, with one sign-in or one
+Ouvrix, 2026-12-20: a person gives an agent configuration access once, with one sign-in or one
 consent click, and the agent does the rest. This skill is that for Google Cloud. The person's whole
 part is one sentence: **"Click the link I send and approve."**
 

@@ -20,7 +20,7 @@ if ! conf_load 2>/dev/null; then
   bad "kit.conf: $(conf_load 2>&1)"
   exit 1
 fi
-ok "kit.conf: client $CLIENT_SLUG, lead $LEAD_NAME, Director $DIRECTOR"
+ok "kit.conf: client $CLIENT_SLUG, lead $LEAD_NAME, Director $DIRECTOR, role $MACHINE_ROLE"
 platform=$(kit_platform); tm=${KIT_TMUX:-tmux}; J=$STATE_DIR/jobs
 
 # 1. Programs.
@@ -97,6 +97,18 @@ else
   note "boot: macOS loads these agents when this user logs in. Turn on automatic login, or log in after every restart."
 fi
 note "boot test: restart the machine, wait two minutes, then run this again. The lead and every timer must show ok with nobody touching the machine."
+
+# 8b. The machine's heartbeat to the Board (fleet-page S6.1.4), only when kit.conf gives a token source.
+if [[ -n $BOARD_URL && ( -n $MACHINE_TOKEN_FILE || -n $MACHINE_TOKEN_CMD ) ]]; then
+  last=0; [[ -f $STATE_DIR/heartbeat-ok ]] && last=$(date -u -d "$(head -n 1 "$STATE_DIR/heartbeat-ok")" +%s 2>/dev/null || date -u -j -f %FT%TZ "$(head -n 1 "$STATE_DIR/heartbeat-ok")" +%s 2>/dev/null || echo 0)
+  if (($(date +%s) - last < 1800)); then ok "heartbeat: reached the Board within 30 minutes"
+  else bad "heartbeat: the Board has not heard from this machine in 30 minutes ($(tail -n 1 "$STATE_DIR/logs/heartbeat.log" 2>/dev/null | cut -d" " -f2- | cut -c1-120))"; fi
+fi
+
+# 8c. Timers follow main (S11.4): the last line of bin/timers-sync.sh's log must not be a failure.
+if [[ -f $STATE_DIR/logs/timers-sync.log ]] && [[ $(tail -n 1 "$STATE_DIR/logs/timers-sync.log") == *" fail: "* ]]; then
+  bad "timers-sync: $(tail -n 1 "$STATE_DIR/logs/timers-sync.log" | cut -d' ' -f2- | cut -c1-140)"
+fi
 
 # 9. The worker path, end to end (#464 fixes 16 and 18). The lead loop counts on starting workers,
 # and a path that has never been proven can fail for weeks unseen. This starts one real worker the

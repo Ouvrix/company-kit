@@ -77,7 +77,7 @@ lab() { jq -c --argjson i "$1" --arg n "$2" -n '{kind: "label", id: $i, project_
 # On project 937 an owner's user_id is the member's person id; its id is a separate number that
 # matches no member (checked 2026-12-19: user_id matched 39 of 40 owned stories, id matched none).
 own() { jq -c --argjson i "$1" --arg n "$2" -n '{id: ($i + 9000), initials: ($n[0:2]|ascii_upcase), name: $n, user_id: $i}'; }
-B=$(lab 901 blocked) A=$(lab 902 ads) K=$(own 11 Alex) N=$(own 12 Nora)
+B=$(lab 901 blocked) A=$(lab 902 ads) K=$(own 11 Kate) N=$(own 12 Nora)
 story() { # <id> <title> <state> <labels json> <owners json> [extra json]
   jq -c -n --argjson id "$1" --arg t "$2" --arg s "$3" --argjson l "$4" --argjson o "$5" --argjson x "${6:-"{}"}" \
     '{kind: "story", id: $id, project_id: 937, title: $t, current_state: $s, story_type: "feature", labels: $l, owners: $o} + $x'
@@ -92,9 +92,9 @@ echo "[$(story 3 "asked Thursday" started "[$B]" "[$N]"), $(story 4 "in the iceb
  $(story 5 "done, not tested" finished '[]' "[$N]"), $(story 6 $'tested\twith a tab' delivered '[]' "[$K]"),
  $(story 7 "no owner" rejected '[]' '[]')]" >"$FIX/_stories-500.json"
 cat >"$FIX/_memberships.json" <<'J'
-[{"person":{"id":11,"name":"Alex Fleet","username":"alex","initials":"KF"}},
+[{"person":{"id":11,"name":"Kate Fleet","username":"kate","initials":"KF"}},
  {"person":{"id":12,"name":"Nora Build","username":"nora","initials":"NB"}},
- {"person":{"id":13,"name":"Dana","username":"dana","initials":"DG"}}]
+ {"person":{"id":13,"name":"Sam Lead","username":"sam","initials":"SL"}}]
 J
 echo '[]' >"$FIX/_stories_2_comments.json"
 # shellcheck disable=SC2028 # the \n is JSON, for jq
@@ -110,12 +110,12 @@ export WL_NOW; WL_NOW=$(jq -rn '"2026-12-14T17:00:00Z"|fromdateiso8601')
 # --- read verbs
 check "open-count: every page, accepted stories left out" "$(bash "$WL" open-count)" "open: 7"
 check "list: id state owner title; icebox is parked; a tab in a title is written \\t" "$(bash "$WL" list)" \
-  "1${T}open${T}alex${T}plain work
-2${T}blocked${T}alex${T}never asked
+  "1${T}open${T}kate${T}plain work
+2${T}blocked${T}kate${T}never asked
 3${T}blocked${T}nora${T}asked Thursday
 4${T}parked${T}-${T}in the icebox
 5${T}finished${T}nora${T}done, not tested
-6${T}delivered${T}alex${T}tested\\twith a tab
+6${T}delivered${T}kate${T}tested\\twith a tab
 7${T}open${T}-${T}no owner
 count: 7"
 check "list: filtered by state and owner" "$(bash "$WL" list blocked nora)" "3${T}blocked${T}nora${T}asked Thursday
@@ -131,11 +131,11 @@ count: 3 1"
 check "show: header, body and comments" "$(bash "$WL" show 5)" "title: done, not tested
 state: finished
 owner: nora
-requester: dana
+requester: sam
 
 The body.
 
---- alex 2026-12-11T10:00:00Z
+--- kate 2026-12-11T10:00:00Z
 first"
 
 # --- write verbs

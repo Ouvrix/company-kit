@@ -3,10 +3,13 @@
 # A worker started with the Agent tool dies when the run that started it ends, and a count of
 # workers by a name pattern once said 4 when there were 0. So each worker here is its own detached
 # `claude -p`, its PID is recorded in <state>/workers/<name>.pid, and only those PIDs are counted.
-#   workers.sh start <name> <brief-file> [routine|heavy]
+#   workers.sh start <name> <brief-file> [routine|heavy] [--seat primary|backup] [--dir <folder>]
 #                                          start one worker on the brief, on MODEL_HEAVY unless
 #                                          `routine` says MODEL_ROUTINE; refused at MAX_WORKERS or
-#                                          when MAX_MODEL_RUNS_PER_DAY is reached
+#                                          when MAX_MODEL_RUNS_PER_DAY is reached. --seat runs it on
+#                                          kit.conf's backup seat (default primary); --dir runs it
+#                                          in that folder, such as a git worktree (default the kit)
+#   workers.sh stop <name>                 stop one worker and what it started
 #   workers.sh stop-late                   stop every worker past WORKER_TIMEOUT (count does it too)
 #   workers.sh count                       `workers: <n>`, the live recorded PIDs
 #   workers.sh list                        one line per live worker: name, PID, start time, log
@@ -54,6 +57,8 @@ stop_late() {
     echo "stopped: $n pid $pid, past $WORKER_TIMEOUT"
   done
 }
+# killtree <pid>: end the process and everything it started, children first.
+killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null; }
 live_names() {
   local f n
   for f in "$W"/*.pid; do
@@ -66,9 +71,23 @@ live_names() {
 cmd=${1:-}; shift || true
 case $cmd in
 start)
-  name=${1:-} brief=${2:-} class=${3:-heavy}
-  [[ $name =~ ^[A-Za-z0-9._-]+$ && -r $brief && ($class == heavy || $class == routine) ]] ||
-    { echo "usage: workers.sh start <name> <brief-file> [routine|heavy]" >&2; exit 2; }
+  usage="usage: workers.sh start <name> <brief-file> [routine|heavy] [--seat primary|backup] [--dir <folder>]"
+  name=${1:-} brief=${2:-} class=heavy seat=primary dir=$KIT_DIR
+  shift 2 2>/dev/null || { echo "$usage" >&2; exit 2; }
+  while (($#)); do
+    case $1 in
+    routine | heavy) class=$1 ;;
+    --seat) seat=${2:-}; shift ;;
+    --dir) dir=${2:-}; shift ;;
+    *) echo "$usage" >&2; exit 2 ;;
+    esac
+    shift
+  done
+  [[ $name =~ ^[A-Za-z0-9._-]+$ && -r $brief && ($seat == primary || $seat == backup) && -d $dir ]] ||
+    { echo "$usage" >&2; exit 2; }
+  if [[ $seat == backup && -z $CLAUDE_CONFIG_DIR_BACKUP ]]; then echo "refused: kit.conf names no backup seat (CLAUDE_CONFIG_DIR_BACKUP)" >&2; exit 1; fi
+  # Read the brief here, before the cd below, so a relative path still works.
+  text=$(cat "$brief"); [[ -n $text ]] || { echo "refused: the brief $brief is empty" >&2; exit 1; }
   model=$MODEL_HEAVY; [[ $class == routine ]] && model=$MODEL_ROUTINE
   pause=$STATE_DIR/keeper/pause
   if [[ -e $pause ]]; then echo "refused: the lead is paused ($(head -n 1 "$pause" | cut -c1-80))" >&2; exit 1; fi
@@ -83,18 +102,28 @@ start)
   fi
   tool_list=(); read -r -a tool_list <<<"$ALLOWED_TOOLS"
   deny_list=(); [[ -n $DENIED_TOOLS ]] && read -r -a deny_list <<<"$DENIED_TOOLS"
+  CLAUDE_CONFIG_DIR=$(seat_dir "$seat")
   [[ -n $CLAUDE_CONFIG_DIR ]] && export CLAUDE_CONFIG_DIR
-  cd "$KIT_DIR" || exit 2
+  cd "$dir" || exit 2
   # nohup and a closed stdin: the worker ignores the hangup sent when the lead's run ends.
   nohup env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
-    "$CLAUDE_BIN" -p "$(cat "$brief")" --model "$model" --max-turns 60 --output-format text \
+    "$CLAUDE_BIN" -p "$text" --model "$model" --max-turns 60 --output-format text \
     --allowedTools "${tool_list[@]}" \
     --disallowedTools "Read($HOME/.ssh/**)" "Read($STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
     </dev/null >"$W/$name.log" 2>&1 &
   pid=$!; disown "$pid" 2>/dev/null
   printf '%s %s %s\n' "$pid" "$(now_iso)" "$(date +%s)" >"$W/$name.pid"
-  log "worker-$name model-run pid $pid model $model"
-  echo "started: $name pid $pid" ;;
+  log "worker-$name model-run pid $pid model $model seat $seat"
+  echo "started: $name pid $pid seat $seat" ;;
+stop)
+  name=${1:-}
+  [[ $name =~ ^[A-Za-z0-9._-]+$ ]] || { echo "usage: workers.sh stop <name>" >&2; exit 2; }
+  if alive "$name"; then
+    read -r pid _ <"$W/$name.pid"
+    killtree "$pid"; rm -f "$W/$name.pid"
+    log "worker-$name stopped by the lead, pid $pid"
+    echo "stopped: $name"
+  else echo "not running: $name"; fi ;;
 count) stop_late >&2; echo "workers: $(live_names | grep -c .)" ;;
 stop-late) stop_late ;;
 list)
@@ -107,5 +136,5 @@ show)
   [[ -e $W/$name.pid || -e $W/$name.log ]] || { echo "unknown worker: $name" >&2; exit 1; }
   if alive "$name"; then echo running; else rm -f "$W/$name.pid"; echo finished; fi
   tail -n 40 "$W/$name.log" 2>/dev/null ;;
-*) echo "usage: workers.sh start <name> <brief-file> [routine|heavy] | count | list | show <name> | stop-late" >&2; exit 2 ;;
+*) echo "usage: workers.sh start <name> <brief-file> [routine|heavy] [--seat primary|backup] [--dir <folder>] | stop <name> | count | list | show <name> | stop-late" >&2; exit 2 ;;
 esac

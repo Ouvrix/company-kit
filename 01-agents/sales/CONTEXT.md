@@ -30,3 +30,7 @@ the item closed as won or lost when the lead answers.
 ## Jobs
 
 - `jobs/lead-follow-up/`: the next follow-up for every lead that is due.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.

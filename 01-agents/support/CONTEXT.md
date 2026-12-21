@@ -31,3 +31,7 @@ reference and language only: a customer's name, address and words stay in the ma
 ## Jobs
 
 - `jobs/inbox-replies/`: answer or draft a reply to each new customer mail.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.

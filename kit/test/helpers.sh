@@ -18,7 +18,7 @@ hasnt() { if grep -qF -- "$3" <<<"$2"; then echo "FAIL $1: [$3] is in the text";
 job_at() {
   local top=$1 role=$2 key=$3; shift 3
   mkdir -p "$top/01-agents/$role/jobs/$key"
-  { echo "---"; echo "key: $key"; echo "owner: tester"; printf '%s\n' "$@"; echo "---"; echo "Steps for $key."; } \
+  { echo "---"; echo "key: $key"; echo "owner: tester"; echo "objective: test objective"; echo "proof: test proof"; printf '%s\n' "$@"; echo "---"; echo "Steps for $key."; } \
     >"$top/01-agents/$role/jobs/$key/CONTEXT.md"
 }
 finish() { echo; if ((fails == 0)); then echo "all passed"; else echo "$fails failed"; exit 1; fi; }

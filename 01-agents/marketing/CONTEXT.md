@@ -28,3 +28,7 @@ week that the publisher accepts.
 ## Jobs
 
 - `jobs/social-week/`: next week's posts, drafted for the publisher.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.

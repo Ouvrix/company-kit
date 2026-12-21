@@ -6,14 +6,15 @@ of steps that gets real work done on a timer. That file is the job's one home. T
 unique across roles. It starts the job with a fresh model run, and only after the job's plain check
 script says there is work.
 
-The five standard jobs ship in Ouvrix's company template:
+The six standard jobs ship in Ouvrix's company template:
 
 | Job | Runs | Check that runs first, with no model | Proof number |
 |---|---|---|---|
-| `01-agents/medic/jobs/medic/` | every 15 minutes | `./doctor.sh --fails` | checks failing on this machine |
+| `01-agents/medic/jobs/medic/` | every 5 minutes | `bin/heartbeat.sh` (the machine's heartbeat to the Board), `bin/timers-sync.sh` (timers follow `main`), then `./doctor.sh --fails` | checks failing on this machine |
 | `01-agents/lead/jobs/pm-pass/` | weekdays, every 2 hours from 08:00 to 18:00 | `bin/pm-check.sh` | stuck items: blocked with no proof of an ask, or no owner |
 | `01-agents/reviewer/jobs/qa-gate/` | weekdays, on the odd hours from 09:00 to 17:00 | `bin/worklist finished` | finished items not yet tested |
 | `01-agents/lead/jobs/lead-loop/` | weekdays, every 20 minutes from 08:00 to 17:40 | `bin/lead-check.sh` | items closed this run, with the open count beside it |
+| `01-agents/lead/jobs/seat-pass/` | every day, 07:00 | `bin/seats.sh check` (it stops idle sessions nobody owns, itself) | unowned Claude processes left |
 | `01-agents/reviewer/jobs/retro/` | checked every hour; due weekly, when a job fails twice running, and when a scheduled job has written nothing for a week | `bin/retro-check.sh` | causes named with a fix in a pull request |
 
 Times are in the `TIMEZONE` of `kit.conf`.
@@ -28,7 +29,13 @@ there. Then come the **Stage contract** (Schedule, Reads, Does, Writes) and the 
 | `key` | the job's name: the same as its folder, `jobs/<key>/`; the timer and the off switch carry it |
 | `name` | one line that says what the job is for |
 | `owner` | the role the run works as, and signs as |
+| `objective` | what the job is for, in one sentence a client reads. **Required**: a job with none is refused (see below) |
+| `used_by` | the people the job's work is for |
+| `machine` | the machine that runs it: a `machines.key`, the same name and meaning as in Ouvrix's own job files (`00-overview/jobs/`). Set by S11.3 |
+| `spec` | `path#section`: the staff member's spec the job follows |
+| `enabled` | `true` or `false`; pausing a job is `enabled: false`, merged |
 | `trigger` | when it runs, in words |
+| `machine` | the `MACHINE_KEY` of the one machine that runs it (`kit.conf.local`). Another machine installs no timer and `run-job.sh` refuses it. None means any machine |
 | `schedule` | when it runs, as five cron fields: minute, hour, day, month, weekday. A job with none gets no timer |
 | `check` | a command run from the kit folder before any model call. Exit 0 means nothing to do, and no model starts. Exit 2 means the check could not read what it counts (a sign-in, a connector): the run fails with the check's last line and no model starts. Any other exit starts the model with the check's output |
 | `class` | `routine`, `heavy` or `lead`: which model from `kit.conf` runs it |
@@ -36,8 +43,15 @@ there. Then come the **Stage contract** (Schedule, Reads, Does, Writes) and the 
 | `max_turns`, `timeout` | the run's limits. Without them: 80 turns, 45 minutes |
 | `tools` | optional: this job's own allowed tools, separated by spaces, in place of `ALLOWED_TOOLS` in `kit.conf`. Name a connector as `mcp__<server>` |
 | `report_to` | where the run reports |
-| `proof` | the one number read live at the start and the end of every run |
+| `proof` | the one number read live at the start and the end of every run. **Required**, like `objective` |
 | `fail_when` | when the run is a fail |
+
+### The refusal rule
+
+A job file with no `objective` or no `proof` is refused: [`bin/run-job.sh`](bin/run-job.sh) logs
+`refused:` and exits 1 before the check or any model starts, and the company repo's
+`.github/workflows/job-check.yml` fails the pull request. Both run [`bin/job-lint.sh`](bin/job-lint.sh),
+which also needs `enabled`, when set, to be `true` or `false`. Run it by hand: `bin/job-lint.sh`.
 
 ## How to write a step
 
@@ -77,6 +91,13 @@ Change a job file on a branch and land it through a pull request. The company's 
 the main branch at the start of every run, so a merged change takes effect at the next run with
 nothing to install. After adding or removing a job, or changing a `schedule:`, run
 `bin/install-timers.sh --apply` so the machine's timers match the job files.
+
+On a company whose Board row names its repo (`jobs_repo`), the Ouvrix Board's job tools and the Jobs
+page do the same: each change opens a pull request on the job file, authored by whoever made it, and
+the Board's row changes only after the merge. A pause is `enabled: false`, merged
+(one-folder-every-agent S11.6). To stop a job on one machine now, before a merge, create
+`<run-state>/jobs/off-<key>` (or `jobs/off` for every job). `bin/heartbeat.sh` sends those switches
+to the Board on every heartbeat, and the Fleet page shows them, so a switch is never forgotten.
 
 Until 2026-12, a job lived at `kit/jobs/<key>.md`, often as a link. The runner still reads that
 old place when `01-agents/` has no folder for the key; that fallback is marked for removal once every

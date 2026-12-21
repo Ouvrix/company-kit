@@ -15,11 +15,12 @@ the kit keeps running whether or not Ouvrix is there.
 | Piece | What it does | When |
 |---|---|---|
 | The lead | Your lead coworker's Claude session, always open on the machine | all the time |
-| Keeper | Reopens the lead's session if it closes, with read access to the run-state folder | checks every 20 seconds |
+| Keeper | Reopens the lead's session if it closes, with no question to answer, and lets the lead read and write the run-state folder | checks every 20 seconds |
 | Lead loop | Closes work: starts workers, has their work tested, ships what is approved, checks every reason work is waiting. With nothing to do, it works the goals in `goals.md` | weekdays, every 20 minutes, 08:00 to 17:40 |
 | Project manager | Makes sure every waiting item shows who was asked and when, and that every item has an owner | weekdays, every 2 hours, 08:00 to 18:00 |
 | QA | Tests finished work for real before you are asked to accept it | weekdays, 09:00 to 17:00, on the odd hours |
-| Medic | Checks the machine: disk, the lead, the timers, the work list. Failed jobs are left to the project manager and the retro | every 15 minutes |
+| Medic | Checks the machine: disk, the lead, the timers, the work list. Failed jobs are left to the project manager and the retro | every 5 minutes; it also posts the machine's heartbeat to the Board |
+| Seat pass | Counts every Claude process and scheduled job on the machine with the seat each uses, stops sessions idle over 24 hours that no job, worker or keeper owns, and moves jobs to the seat with the most room, keeping the other as backup. Stopped and moved things go in `for-director.md` | every day, 07:00 |
 | Retro | Reads the week's results, names the three problems that cost the most, and proposes a fix for each | once a week, when a job fails twice running for a reason the last retro hasn't read, and when a job has been silent for a week |
 
 Every job first runs a plain check that costs nothing. Claude is called only when the check finds
@@ -49,6 +50,35 @@ The coworkers decide and act on everything they can undo, and report it on the i
 you money, signatures, anything that can't be undone, and messages to people outside the company.
 They keep passwords and tokens where they are stored, and use only the accounts you gave the machine.
 
+## The lead's mandate
+
+Put this section, in your own words and names, in the instructions your lead reads first (its
+`AGENTS.md` or `CLAUDE.md`), so it can act without waiting for anyone. Your company owns the repo
+and everything in it; every change goes through a pull request there, so it is reviewed and can be
+undone. Ouvrix wrote the first version of some folders; a new version from Ouvrix arrives as a pull
+request that the lead reviews and merges, or refuses, like any other.
+
+- **The lead runs your company's AI work itself.** It decides every call that can be undone, does
+  it, then reports it on the item in your work list. Waiting for a go-ahead from Ouvrix does not
+  exist: nobody there watches its session.
+- **It manages the company's jobs, seats and stray sessions.** Every day it lists the Claude
+  processes and scheduled jobs with the seat each uses, stops idle sessions nobody owns, and keeps
+  the jobs on the seat with the most room (`bin/seats.sh`, run by the `seat-pass` job). Your second
+  seat, if you have one, is `CLAUDE_CONFIG_DIR_BACKUP` in `kit.conf`.
+- **It grows the business.** More revenue for the company and less time lost for your people:
+  `goals.md` gives the numbers to move.
+- **It supports your team directly.** Your people ask the lead, and the lead helps them and follows
+  up, because it is the coworker on site.
+- **It teaches them Claude.** Each week, one more person does real work in their own Claude.
+- **The owners decide what is theirs.** Money, signatures, anything that can't be undone and any
+  change to the company belong to the owners. The lead asks them on its work list and in
+  `~/.coworker/for-director.md`, and carries on with the rest while it waits.
+- **Ouvrix is a supplier.** When the lead chooses to ask for help, it writes in the shared Slack
+  channel with Ouvrix, then keeps working: a request for help pauses nothing.
+- **Your safety settings stay in force:** no secret in a note, and the sending tools stay closed
+  while you keep the lead on drafts only (`DENIED_TOOLS` in `kit.conf`). That is your setting, and
+  the owners change it when they choose.
+
 ## Your work stays in your tools
 
 The jobs read and write your work list through one small command, `bin/worklist`. An adapter
@@ -63,7 +93,7 @@ why. Delete the file to turn the piece back on.
 | To stop | Do this |
 |---|---|
 | The lead | `echo "your name: reason" > ~/.coworker/keeper/off`, then close the lead's window |
-| One job | `echo "your name: reason" > ~/.coworker/jobs/off-lead-loop` (or `off-medic`, `off-pm-pass`, `off-qa-gate`, `off-retro`) |
+| One job | `echo "your name: reason" > ~/.coworker/jobs/off-lead-loop` (or `off-medic`, `off-pm-pass`, `off-qa-gate`, `off-seat-pass`, `off-retro`) |
 | Every job | `echo "your name: reason" > ~/.coworker/jobs/off` |
 
 `~/.coworker` is the run-state folder; yours is `STATE_DIR` in `kit.conf`.
@@ -91,6 +121,7 @@ Your work list, your repo and your Claude account are untouched.
 | `goals.md` | the standing goals |
 | [`JOBS.md`](JOBS.md) | how a job file is written and run. Each job is `01-agents/<role>/jobs/<key>/CONTEXT.md` in the company's repo |
 | [`INSTALL.md`](INSTALL.md) | how the coworker installs the kit |
+| [`bin/seats.sh`](bin/seats.sh) | the seat-pass tool: `list`, `reap`, `room`, `balance`, `move`; run `bin/seats.sh list` to see what runs now |
 | [`closing-worker.md`](closing-worker.md) | the brief the lead gives each worker it starts |
 | `~/.coworker/workers/` | each worker the lead started: its PID file and its log. `bin/workers.sh list` shows the ones still running |
 | `~/.coworker/jobs/results.log` | one line per job run: what happened |

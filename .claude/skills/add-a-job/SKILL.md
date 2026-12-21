@@ -15,6 +15,8 @@ worktree under `~/.coworker/work/`, because the shared clone is what the jobs ru
    and no other role has a job of that name. Start with the front matter in `kit/JOBS.md` on
    line 1, then a **Stage contract** block (Schedule, Reads, Does, Writes), then numbered steps
    that end with the result line.
+   If the job follows a staff member's wish, update `00-company/specs/<person>.md` first, then set
+   `spec: 00-company/specs/<person>.md#<section>` in the job's front matter. Never copy a spec into the job.
 3. Test it without a model: `kit/bin/run-job.sh <key> --dry` prints the prompt and settings.
    Then run it once for real by hand and read its result line in `~/.coworker/jobs/results.log`.
 4. Open a pull request with the job and the role's `CONTEXT.md` line for it.

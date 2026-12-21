@@ -9,7 +9,7 @@ write_conf "$KIT_CONF" "MAX_WORKERS=2"
 WK=$kit_src/bin/workers.sh; W=$tmp/state/workers
 cat >"$tmp/fake/claude" <<'F'
 #!/bin/bash
-echo "brief: $2"; echo "model: $4"
+echo "brief: $2"; echo "model: $4"; echo "cwd: $(pwd -P)"; echo "seat: ${CLAUDE_CONFIG_DIR:-none}"
 sleep "$(cat "$(dirname "$0")/secs" 2>/dev/null || echo 30)"
 echo "closed: 7"
 F
@@ -43,9 +43,9 @@ check "start: the same name twice is refused" "$rc $(cat "$tmp/err")" "1 refused
 bash "$WK" start team-b "$tmp/brief" >/dev/null; read -r pb _ <"$W/team-b.pid"; pids+=("$pb")
 bash "$WK" start qa "$tmp/brief" >/dev/null 2>"$tmp/err"; rc=$?
 check "start: refused at MAX_WORKERS" "$rc $(cat "$tmp/err")" "1 refused: 2 workers running, the most is 2"
-mkdir -p "$tmp/state/keeper"; echo "alex: paused" >"$tmp/state/keeper/pause"
+mkdir -p "$tmp/state/keeper"; echo "kate: paused" >"$tmp/state/keeper/pause"
 bash "$WK" start team-c "$tmp/brief" >/dev/null 2>"$tmp/err"; rc=$?
-check "start: refused while the keeper is paused (#469 fix 4)" "$rc $(cat "$tmp/err")" "1 refused: the lead is paused (alex: paused)"
+check "start: refused while the keeper is paused (#469 fix 4)" "$rc $(cat "$tmp/err")" "1 refused: the lead is paused (kate: paused)"
 rm "$tmp/state/keeper/pause"
 check "list: one line per live worker" "$(bash "$WK" list | cut -d' ' -f1-2 | sort | tr '\n' ' ')" "team-a pid team-b pid "
 check "show: a live worker is running" "$(bash "$WK" show team-a | head -n 1)" "running"
@@ -98,6 +98,40 @@ check "timeout: one line for the Director" "$(grep -c "Worker late (pid $pl) was
 has "timeout: the results log says why" "$(tail -n 1 "$R")" "worker-late stopped: past WORKER_TIMEOUT 90m"
 echo "$pf 2026-12-19T00:00:00Z" >"$W/fresh.pid"
 check "timeout: a PID file without a start epoch is left alone" "$(bash "$WK" count 2>/dev/null)" "workers: 1"
+# --- --seat, --dir and stop (#602): a worker on the backup seat, in another folder, stopped with its children.
+for f in "$W"/*.pid; do read -r p _ <"$f"; kill "$p" 2>/dev/null; done; sleep 1; rm -f "$W"/*.pid
+write_conf "$KIT_CONF" "MAX_WORKERS=2"
+mkdir -p "$tmp/wt" "$tmp/seat2"; echo 0 >"$tmp/fake/secs"
+bash "$WK" start s-b "$tmp/brief" --seat backup >/dev/null 2>"$tmp/err"; rc=$?
+check "seat: backup refused when kit.conf names none" "$rc $(cat "$tmp/err")" "1 refused: kit.conf names no backup seat (CLAUDE_CONFIG_DIR_BACKUP)"
+write_conf "$KIT_CONF" "MAX_WORKERS=2" "CLAUDE_CONFIG_DIR_BACKUP=$tmp/seat2"
+(cd "$tmp/wt" && echo "Relative." >rel.md && bash "$WK" start s-b rel.md routine --seat backup --dir "$tmp/wt" >/dev/null); sleep 2
+out=$(bash "$WK" show s-b)
+has "seat: the worker ran on the backup seat" "$out" "seat: $tmp/seat2"
+has "dir: the worker ran in the folder given" "$out" "cwd: $tmp/wt"
+has "dir: a relative brief still arrives" "$out" "brief: Relative."
+has "seat: the results log names the seat" "$(grep " worker-s-b model-run " "$R")" "seat backup"
+bash "$WK" start s-x "$tmp/brief" --seat other >/dev/null 2>&1; check "seat: an unknown seat is a usage error" "$?" "2"
+bash "$WK" start s-x "$tmp/brief" --dir "$tmp/nowhere" >/dev/null 2>&1; check "dir: a missing folder is a usage error" "$?" "2"
+: >"$tmp/empty"; bash "$WK" start s-x "$tmp/empty" >/dev/null 2>&1; check "start: an empty brief is refused" "$?" "1"
+cp "$tmp/fake/claude" "$tmp/fake/claude.keep"
+cat >"$tmp/fake/claude" <<'F'
+#!/bin/bash
+sleep 300 &
+echo $! >"$(dirname "$0")/child"
+wait
+F
+bash "$WK" start s-k "$tmp/brief" >/dev/null; read -r pk _ <"$W/s-k.pid"; pids+=("$pk"); sleep 1
+kid=$(cat "$tmp/fake/child"); pids+=("$kid")
+check "stop: says it stopped the worker" "$(bash "$WK" stop s-k)" "stopped: s-k"
+sleep 1
+check "stop: the worker ends" "$(kill -0 "$pk" 2>/dev/null && echo alive || echo dead)" "dead"
+check "stop: what the worker started ends too" "$(kill -0 "$kid" 2>/dev/null && echo alive || echo dead)" "dead"
+check "stop: the worker leaves the count" "$(bash "$WK" count 2>/dev/null)" "workers: 0"
+has "stop: the results log says the lead stopped it" "$(tail -n 1 "$R")" "worker-s-k stopped by the lead, pid $pk"
+check "stop: a worker not running says so" "$(bash "$WK" stop s-k)" "not running: s-k"
+bash "$WK" stop 'bad name' >/dev/null 2>&1; check "stop: a bad name is a usage error" "$?" "2"
+mv "$tmp/fake/claude.keep" "$tmp/fake/claude"
 write_conf "$KIT_CONF" "WORKER_TIMEOUT=soon"
 bash "$WK" count >/dev/null 2>"$tmp/err"; rc=$?
 check "timeout: a WORKER_TIMEOUT that isn't minutes is a config error" "$rc $(cat "$tmp/err")" "2 kit: WORKER_TIMEOUT must be whole minutes, such as 90m"

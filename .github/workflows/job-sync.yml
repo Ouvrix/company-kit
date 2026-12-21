@@ -1,0 +1,27 @@
+# Repo to Board, one way (ADR 0024, one-folder-every-agent S11.5). A push to main that changes a job
+# file sends every job file to the Ouvrix Board, which copies them: the file wins over the Board.
+# Set once by Ouvrix: the repo variable OUVRIX_CLIENT (the company's Board slug) and the secret
+# OUVRIX_JOB_TOKEN (Board: Team > Jobs in your repo).
+name: job-sync
+on:
+  push:
+    branches: [main]
+    paths: ['01-agents/**/jobs/**']
+  workflow_dispatch:
+concurrency:
+  group: job-sync
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node kit/bin/job-sync.mjs
+        env:
+          OUVRIX_CLIENT: ${{ vars.OUVRIX_CLIENT }}
+          OUVRIX_JOB_TOKEN: ${{ secrets.OUVRIX_JOB_TOKEN }}

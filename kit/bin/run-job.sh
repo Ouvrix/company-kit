@@ -8,6 +8,7 @@
 #  3. takes the job's lock, so one run per job goes at a time;
 #  4. reads the job file from the repo's main branch, in the job's own worktree <state>/wt/<key>,
 #     so a run never depends on what is checked out or half-edited in the shared clone;
+#  4b. refuses a job file with no `objective:` or no `proof:` (bin/job-lint.sh), before any model;
 #  5. runs the job's `check:` command first, with no model. Exit 0 ends the run with no model call.
 #     Exit 2 means the check could not read what it counts: the run fails with no model call.
 #     When the check's output is the same as at the last run, and that run made no progress, no
@@ -80,6 +81,14 @@ kit=$wt/$rel
 job=$(job_file "$wt" "$kit" "$key" 2>&1); jrc=$?
 ((jrc == 2)) && { log "fail: $job"; exit 1; }
 [[ -n $job ]] || { log "fail: no job $key on $BRANCH (01-agents/<role>/jobs/$key/CONTEXT.md)"; exit 1; }
+
+# 4b. A job assigned to another machine is refused here (S11.3).
+job_machine_ok "$job" || { log "fail: job is assigned to machine $(fm machine "$job"), this is ${MACHINE_KEY:-a machine with no MACHINE_KEY}"; exit 1; }
+
+# 4c. The job record's refusal rule (S11.2): no objective or no proof, no run, and no model.
+if ! refused=$("$KIT_DIR/bin/job-lint.sh" "$job" 2>&1); then
+  log "refused: $(printf '%s' "$refused" | head -n 1 | cut -c1-200)"; echo "$refused" >&2; exit 1
+fi
 
 # 5. The check-first rule: a plain script before any model call.
 chk=$(fm check "$job"); checked=""
@@ -169,6 +178,7 @@ open_count() { local o; o=$(cd "$kit" && bin/worklist open-count 2>/dev/null | s
 open_before=$(open_count)
 
 cd "$kit" || exit 1
+CLAUDE_CONFIG_DIR=$(seat_dir "$(job_seat "$key")") # the seat this job runs on (#600)
 [[ -n $CLAUDE_CONFIG_DIR ]] && export CLAUDE_CONFIG_DIR
 env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
   "$CLAUDE_BIN" -p "$prompt" --model "$model" --max-turns "$turns" --output-format text \

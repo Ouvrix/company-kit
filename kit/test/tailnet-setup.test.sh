@@ -81,7 +81,7 @@ S=$tmp/state
 printf 'ID    Tailnet      Account\nc94d  ouvrix.com   admin@ouvrix.com*\n' >"$T/profiles"
 
 # --- Still on Ouvrix's tailnet: NOT YET.
-st "$T/status.json" ouvrix.com 100.101.1.7 null
+st "$T/status.json" ouvrix.com 100.69.43.73 null
 out=$(bash "$TN" check); rc=$?
 check "check on the old tailnet: exit 1" "$rc" "1"
 has "  names the company tailnet as missing" "$out" "NOT YET: on the company tailnet acme.com (now: ouvrix.com)"
@@ -111,8 +111,8 @@ has "  names the reach check" "$out" "NOT YET: Ouvrix reached this machine (no m
 has "  the rest passes" "$out" "ok   tagged tag:always-on"
 
 # --- A marker for the old address does not count.
-echo "100.88.0.5 51000 100.101.1.7 22" >"$S/ouvrix-ok"
-out=$(bash "$TN" check); has "marker for the old address: NOT YET" "$out" "marker names 100.101.1.7, not 100.101.1.2"
+echo "100.88.0.5 51000 100.69.43.73 22" >"$S/ouvrix-ok"
+out=$(bash "$TN" check); has "marker for the old address: NOT YET" "$out" "marker names 100.69.43.73, not 100.101.1.2"
 # --- A marker from outside the tailnet does not count.
 echo "203.0.113.9 51000 100.101.1.2 22" >"$S/ouvrix-ok"
 out=$(bash "$TN" check); has "marker from outside the tailnet: NOT YET" "$out" "not over the tailnet"
@@ -130,7 +130,7 @@ check "all five hold: WORKS, exit 0" "$(tail -1 <<<"$out") $rc" "WORKS 0"
 has "  says who reached it" "$out" "Ouvrix reached this machine over the tailnet, from 100.88.0.5"
 
 # --- The guard: no join without a way back or the share's token; a failed share switches back.
-st "$T/status.json" ouvrix.com 100.101.1.7 null; : >"$T/ts-calls"
+st "$T/status.json" ouvrix.com 100.69.43.73 null; : >"$T/ts-calls"
 printf 'ID    Tailnet      Account\n' >"$T/profiles"
 out=$(bash "$TN" join 2>&1); rc=$?
 check "join with no current profile: refused" "$rc" "1"
@@ -151,13 +151,13 @@ has "  switched back at once" "$(cat "$T/ts-calls")" "switched c94d"
 has "  says so" "$out" "went back to c94d at once"
 mv "$tmp/fake/curl.ok" "$tmp/fake/curl"
 # --- The watchdog switches back when Ouvrix never reaches the machine.
-st "$T/status.json" ouvrix.com 100.101.1.7 null; : >"$T/ts-calls"
+st "$T/status.json" ouvrix.com 100.69.43.73 null; : >"$T/ts-calls"
 TAILNET_GUARD_SECS=1 TAILNET_GUARD_POLL=1 bash "$TN" join >/dev/null 2>&1
 for _ in 1 2 3 4 5 6 7 8; do [[ -e $S/rolled-back ]] && break; sleep 1; done
 check "no reach in time: the watchdog switched back" "$([[ -e $S/rolled-back ]] && echo yes)" "yes"
 has "  to the old profile" "$(cat "$T/ts-calls")" "switched c94d"
 # --- The watchdog stands down once check says WORKS.
-st "$T/status.json" ouvrix.com 100.101.1.7 null; : >"$T/ts-calls"; rm -f "$S/rolled-back"
+st "$T/status.json" ouvrix.com 100.69.43.73 null; : >"$T/ts-calls"; rm -f "$S/rolled-back"
 TAILNET_GUARD_SECS=6 TAILNET_GUARD_POLL=1 bash "$TN" join >/dev/null 2>&1
 sleep 1; echo "100.88.0.5 51000 100.101.1.2 22" >"$S/ouvrix-ok"
 for _ in 1 2 3 4 5 6 7 8 9; do [[ -e $S/watchdog.pid ]] || break; sleep 1; done
@@ -165,7 +165,7 @@ check "reached in time: no switch back" "$([[ -e $S/rolled-back ]] && echo rolle
 hasnt "  the profile stays" "$(cat "$T/ts-calls")" "switched c94d"
 
 # --- A rollback by hand stops a running watchdog.
-st "$T/status.json" ouvrix.com 100.101.1.7 null; rm -f "$S/rolled-back"
+st "$T/status.json" ouvrix.com 100.69.43.73 null; rm -f "$S/rolled-back"
 TAILNET_GUARD_SECS=3600 bash "$TN" join >/dev/null 2>&1
 wpid=$(cat "$S/watchdog.pid")
 out=$(bash "$TN" rollback); has "rollback by hand: stops the watchdog" "$out" "stopped the join's watchdog"

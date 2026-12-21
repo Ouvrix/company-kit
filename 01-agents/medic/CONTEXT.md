@@ -22,4 +22,8 @@ agents silent. A problem is fixed on the machine, or named to a person in one li
 
 ## Jobs
 
-- `jobs/medic/`: every 15 minutes.
+- `jobs/medic/`: every 5 minutes; its check first posts the machine heartbeat to the Board.
+
+## Skills
+
+Each job's public skills, with source and licence, are in `jobs/<job>/skills.md`; the skills themselves are in `.claude/skills/`.
