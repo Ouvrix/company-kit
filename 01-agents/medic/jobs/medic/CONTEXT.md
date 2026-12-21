@@ -2,9 +2,12 @@
 key: medic
 name: "Medic: keep this machine, the lead and the timers healthy"
 owner: medic
-trigger: "schedule: every 15 minutes; script check first, model only when a check fails"
-schedule: "*/15 * * * *"
-check: "./doctor.sh --fails"
+objective: "This machine, the lead and the timers stay healthy, and a failing check is fixed or reported"
+used_by: "the lead"
+enabled: true
+trigger: "schedule: every 5 minutes; heartbeat, then script check first, model only when a check fails"
+schedule: "*/5 * * * *"
+check: "bin/heartbeat.sh; bin/timers-sync.sh; ./doctor.sh --fails"
 class: routine
 max_turns: 30
 timeout: "20m"
@@ -14,8 +17,8 @@ fail_when: "proof_after is above 0 and not lower than proof_before, unless every
 ---
 **Stage contract.**
 
-- **Schedule:** Every 15 minutes (`schedule:` above).
-- **Reads:** `./doctor.sh --fails`, the keeper's and timers' state.
+- **Schedule:** Every 5 minutes (`schedule:` above).
+- **Reads:** `bin/heartbeat.sh` (posts this machine's heartbeat to the Board, prints nothing), `bin/timers-sync.sh` (fetches; when a job file under `01-agents/` changed on `main`, fast-forwards the clone and re-runs `bin/install-timers.sh --apply`, no model), then `./doctor.sh --fails`, the keeper's and timers' state.
 - **Does:** keeps this machine, the lead session and the timers healthy.
 - **Writes:** one comment on the item "Machine health", a line on `<run-state>/for-director.md` when a person must act, one result line.
 
@@ -59,7 +62,11 @@ stops on a full disk, a dead session or a missing timer.
     is none, make it with `bin/worklist create "Machine health" -`.
 14. Comment on it with `bin/worklist comment`: what failed, what you did, the re-check result and
     the exact next step, in 120 words or fewer.
-15. For each `FAIL` that needs a person, add one dated line to `<run-state>/for-director.md`: what
+15. Read `MACHINE_ROLE` in `kit.conf`. On an `employee` machine, heal quietly: do steps 1 to 14 and add a
+    line to `for-director.md` only for a `FAIL` that needs a person. On an `always-on` box, fail loud:
+    add a line to `for-director.md` for every `FAIL` still left after step 12, fixed or not. If the medic
+    itself stops, `bin/medic-watch.sh` (run by the keeper) writes an `ALERT` there; see #565.
+    For each `FAIL` that needs a person, add one dated line to `<run-state>/for-director.md`: what
     is wrong, and the one thing to do.
 16. Write the result line to `<run-state>/logs/medic.result`:
     `<UTC> medic proof_before=<n> proof_after=<n> pass|fail <what you fixed>`.

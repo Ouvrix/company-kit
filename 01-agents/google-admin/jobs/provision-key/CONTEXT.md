@@ -2,6 +2,9 @@
 key: provision-key
 name: "Provision key: make one named Google API key, restricted to one API, and store it in 1Password"
 owner: google-admin
+objective: "A Google API key someone asked for exists, restricted to one API, and is stored in 1Password"
+used_by: "the lead"
+enabled: true
 trigger: "on demand: a skill or a person asks for a Google key; the lead runs bin/run-job.sh provision-key with the ask on its work-list item"
 schedule: ""
 check: ""

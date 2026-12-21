@@ -27,6 +27,9 @@ TIMEZONE=America/Toronto
 CLAUDE_BIN=claude
 # The Claude sign-in folder. Empty means Claude's default.
 CLAUDE_CONFIG_DIR=
+# The sign-in folder of a second Claude seat, kept as backup. Empty means one seat. With two,
+# `bin/seats.sh balance` moves jobs to the seat with the most room (the seat-pass job, daily).
+CLAUDE_CONFIG_DIR_BACKUP=
 # The model for each class of job. A job file names its class with `class:`.
 MODEL_ROUTINE=sonnet
 MODEL_HEAVY=opus
@@ -42,6 +45,12 @@ ALLOWED_TOOLS=Bash Read Edit Write Grep Glob WebFetch
 # settings allow. Name each tool that sends or publishes (a mail send, a chat post, a site write)
 # while the client wants drafts only. Empty means none.
 DENIED_TOOLS=
+
+# This machine's role
+# employee: the medic heals this machine quietly and tells a person only when it must.
+# always-on: the box the team depends on. It fails loud: every FAIL goes on for-director.md, and
+# if the medic itself stops running, the keeper writes an ALERT there (bin/medic-watch.sh).
+MACHINE_ROLE=employee
 
 # The lead's session
 # The tmux session name. Empty means <CLIENT_SLUG>-lead; set it to keep a session that already runs.
@@ -91,3 +100,15 @@ TEAMS=
 CLOSE_STOPS_AT=accepted
 # Working days a blocked item may go without proof that its ask went out.
 ASK_DAYS=3
+
+# This machine on the Fleet page
+# The machine's key on the Board's Fleet page (Add a machine shows it). Empty means the host name in lower case.
+MACHINE_KEY=
+# This machine's own facts (MACHINE_KEY, MACHINE_ROLE, CLAUDE_BIN, CLAUDE_CONFIG_DIR) can live in
+# kit.conf.local beside this file. It is untracked, read after kit.conf, and wins. A job with
+# `machine: <key>` is installed and run only where MACHINE_KEY equals <key>.
+# Where the machine's own heartbeat token comes from, never the token itself: a file that holds only
+# the token, or a command that prints it (a lookup in the client's 1Password). With neither
+# set, or no BOARD_URL, this machine sends no heartbeat. bin/heartbeat.sh sends one every 5 minutes.
+MACHINE_TOKEN_FILE=
+MACHINE_TOKEN_CMD=

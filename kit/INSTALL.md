@@ -41,7 +41,7 @@ The kit writes in two places only: the kit folder, and the run-state folder (`ST
    Check: each command prints the line `bin/worklist help` gives for it, and the tool shows the change.
 
 6. **Dry-run every job.** Run `bin/run-job.sh <key> --dry` for `medic`, `pm-pass`, `qa-gate`,
-   `lead-loop` and `retro`.
+   `lead-loop`, `seat-pass` and `retro`. With a second Claude seat, set `CLAUDE_CONFIG_DIR_BACKUP` in `kit.conf` first.
    Check: each prints its model, tools and prompt, or its log line in
    `<run-state>/jobs/results.log` says `check ok, no model run`. A line that starts `fail:` names
    what to fix.
@@ -53,8 +53,11 @@ The kit writes in two places only: the kit folder, and the run-state folder (`ST
    run the job again.
 
 8. **Start the lead by hand.** Run `bin/keeper.sh --tick`, then `tmux attach -t <slug>-lead`.
+   If Claude asks to trust `LEAD_DIR` ("Is this a project you created or one you trust?"), accept
+   it once; it lasts. The keeper leaves that question for a person.
    Check: the lead's Claude session is open in window 0 and answers. Detach with Control+B, then D.
-   `bin/keeper.sh --status` prints `running`.
+   `bin/keeper.sh --status` prints `running`. Then stop the lead (`/exit`), run `bin/keeper.sh
+   --tick` again, and attach: the lead is back at its ready prompt with no question on screen.
 
 9. **Install the timers.** Read the plan with `bin/install-timers.sh --print`, then run
    `bin/install-timers.sh --apply`.

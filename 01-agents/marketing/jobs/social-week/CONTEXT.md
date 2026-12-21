@@ -2,6 +2,9 @@
 key: social-week
 name: "Social week: next week's posts, drafted for the person who publishes"
 owner: marketing
+objective: "Next week's posts are drafted before the person who publishes needs them"
+used_by: "the person who publishes"
+enabled: true
 trigger: "on demand until the company turns marketing on: the lead runs bin/run-job.sh social-week. A good timer is Fridays at 11:00, schedule: \"0 11 * * 5\""
 schedule: ""
 check: ""

@@ -41,15 +41,17 @@ cat >"$FIX/issues.json" <<'J'
 J
 
 # --- Every job file names itself and has what the runner and the installer read.
-check "the five standard jobs are in 01-agents/" "$(find "$agents_src" -path '*/jobs/*/CONTEXT.md' | sed 's|.*/jobs/||; s|/CONTEXT.md||' | grep -xE 'lead-loop|medic|pm-pass|qa-gate|retro' | sort | tr '\n' ' ')" \
-  "lead-loop medic pm-pass qa-gate retro "
+check "the six standard jobs are in 01-agents/" "$(find "$agents_src" -path '*/jobs/*/CONTEXT.md' | sed 's|.*/jobs/||; s|/CONTEXT.md||' | grep -xE 'lead-loop|medic|pm-pass|qa-gate|retro|seat-pass' | sort | tr '\n' ' ')" \
+  "lead-loop medic pm-pass qa-gate retro seat-pass "
 check "no job file is a link" "$(find "$agents_src" -type l | grep -c .)" "0"
 check "the kit has no jobs/ folder of its own" "$([[ -e $kit_src/jobs ]] && echo present || echo none)" "none"
 for f in "$agents_src"/*/jobs/*/CONTEXT.md; do
   k=${f%/CONTEXT.md}; k=${k##*/}
   front=$(awk 'NR==1 && /^---/ { f = 1; next } f && /^---/ { exit } f' "$f")
   check "$k: key matches the file name" "$(sed -n 's/^key: //p' <<<"$front")" "$k"
-  for field in name owner schedule check class max_turns timeout proof fail_when; do
+  # memory-pass has no schedule until its proof test passes (S5.2), so it gets no timer.
+  for field in name owner objective used_by enabled schedule check class max_turns timeout proof fail_when; do
+    [[ $k == memory-pass && $field == schedule ]] && continue
     grep -q "^$field: " <<<"$front" || { echo "FAIL $k: no $field: line"; fails=$((fails + 1)); }
   done
   hasnt "$k: reaches the work list only through bin/worklist" "$(cat "$f")" "gh issue"
@@ -89,5 +91,18 @@ has "empty list: qa-gate ends at its check" "$(tail -n 1 "$LOG") $rc" "qa-gate c
 out=$(bash "$RUN" lead-loop --dry)
 has "empty list: the lead still starts" "$out" "open: 0"
 check "no model was called in this file" "$(if [[ -e $tmp/fake/calls ]]; then echo called; else echo none; fi)" "none"
+
+# --- bin/job-lint.sh: the rule CI runs in the template and in a client's repo (S11.2).
+LINT=$kit_src/bin/job-lint.sh
+out=$(bash "$LINT" "$agents_src"/*/jobs/*/CONTEXT.md 2>&1); check "job-lint: the template's jobs pass" "$?" "0"
+mkdir -p "$tmp/lint/a" "$tmp/lint/b" "$tmp/lint/c"
+printf -- '---\nkey: a\nproof: p\n---\n' >"$tmp/lint/a/CONTEXT.md"
+printf -- '---\nkey: b\nobjective: "  "\nproof: p\n---\n' >"$tmp/lint/b/CONTEXT.md"
+printf -- '---\nkey: c\nobjective: o\nproof: p\nenabled: maybe\n---\n' >"$tmp/lint/c/CONTEXT.md"
+out=$(bash "$LINT" "$tmp/lint/a/CONTEXT.md" 2>&1); rc=$?
+check "job-lint: no objective is refused" "$rc" "1"; has "job-lint: names the job and field" "$out" "job a has no objective"
+out=$(bash "$LINT" "$tmp/lint/b/CONTEXT.md" 2>&1); check "job-lint: a blank objective is refused" "$?" "1"
+out=$(bash "$LINT" "$tmp/lint/c/CONTEXT.md" 2>&1); rc=$?
+check "job-lint: enabled must be true or false" "$rc" "1"; has "job-lint: names enabled" "$out" "enabled: is maybe"
 
 finish

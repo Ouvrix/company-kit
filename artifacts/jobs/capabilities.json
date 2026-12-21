@@ -1,0 +1,10 @@
+{
+  "mcp": {
+    "servers": [
+      {
+        "server": "Ouvrix Board",
+        "tools": ["my_coworkers", "run_job", "pause_job", "resume_job", "update_job", "create_job"]
+      }
+    ]
+  }
+}

@@ -2,6 +2,9 @@
 key: qa-gate
 name: "QA gate: test finished work live before its requester is asked to accept it"
 owner: QA
+objective: "Finished work is tested live before its requester is asked to accept it"
+used_by: "the Director of the AI"
+enabled: true
 trigger: "schedule: weekdays 09, 11, 13, 15, 17:00; script check first, model only when a finished item waits"
 schedule: "0 9,11,13,15,17 * * 1-5"
 check: "bin/worklist finished"

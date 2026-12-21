@@ -36,7 +36,8 @@ has "start: a new session named for the client" "$c" "new-session -d -s acme-lea
 has "start: in the lead's folder" "$c" "-c $tmp/repo "
 has "start: the configured claude" "$c" "'$tmp/fake/claude' --model 'opus' --permission-mode 'acceptEdits'"
 has "start: the first message names the lead" "$c" "You are Alex, the lead AI coworker at acme."
-has "start: the lead can read the run-state folder" "$c" "--add-dir '$S' --allowedTools"
+has "start: the lead reads and writes the run-state folder by rule (#500)" "$c" "'mcp__orders' 'Read(/$S/**)' 'Edit(/$S/**)'"
+hasnt "start: no --add-dir, whose question stops every unattended restart (#500)" "$c" "--add-dir"
 has "start: the lead gets the tool allowlist (#462 fix 15)" "$c" "--allowedTools 'Bash' 'Read' 'mcp__orders'"
 hasnt "start: no deny list when DENIED_TOOLS is empty" "$c" "--disallowedTools"
 has "start: an unattended lead never stops to ask (#462 fix 2)" "$c" "never stop to ask a question. Write it to $S/for-director.md"
@@ -68,13 +69,29 @@ bash "$K" --tick >/dev/null; bash "$K" --tick >/dev/null
 check "new trust prompt: no Escape sent, no restart" "$(grep -c . "$T/sent") $(calls)" "1 1"
 check "new trust prompt: noted once over two ticks" "$(grep -c . "$S/for-director.md")" "3"
 rm -f "$T/screen"; bash "$K" --tick >/dev/null
+# Claude Code 2.1's trust prompt, as it showed on a real start (#500): unnumbered, "No, exit" first.
+printf ' Accessing workspace:\n Quick safety check: Is this a project you created or one you trust?\n \xe2\x9d\xaf No, exit\n   Yes, I trust this folder\n enter to confirm \xc2\xb7 esc to cancel\n' >"$T/screen"
+bash "$K" --tick >/dev/null; bash "$K" --tick >/dev/null
+check "2.1 trust prompt: no key sent, no restart" "$(grep -c . "$T/sent") $(calls)" "1 1"
+check "2.1 trust prompt: noted once over two ticks" "$(grep -c . "$S/for-director.md")" "4"
+rm -f "$T/screen"; bash "$K" --tick >/dev/null
+# An "Adding a new directory" prompt (an --add-dir in LEAD_EXTRA_ARGS): Escape exits, so it is left.
+printf ' Adding a new directory:\n /x/other\n \xe2\x9d\xaf No, start without it\n   Yes, add it\n enter to confirm \xc2\xb7 esc to exit\n' >"$T/screen"
+bash "$K" --tick >/dev/null
+check "add-dir prompt: no key sent, noted" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "1 5"
+rm -f "$T/screen"; bash "$K" --tick >/dev/null
+# The ready prompt after a restart: nothing to answer, nothing sent or written.
+printf ' \xe2\x9d\xaf \n  \xe2\x8f\xb5\xe2\x8f\xb5 accept edits on (shift+tab to cycle)\n' >"$T/screen"
+bash "$K" --tick >/dev/null
+check "ready prompt: nothing sent or written" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "1 5"
+rm -f "$T/screen"
 # The prompt phrase without its option lines is the lead's own text, not a live prompt (#476 fix 3).
 printf ' I will not answer "Do you want to proceed?" for Dana.\n Carrying on with the work list.\n' >"$T/screen"
 bash "$K" --tick >/dev/null
-check "phrase only: no Escape sent, nothing written" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "1 3"
+check "phrase only: no Escape sent, nothing written" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "1 5"
 printf ' Bash command\n   rm -rf build\n Do you want to proceed?\n \xe2\x9d\xaf 1. Yes\n   2. Yes, and don'"'"'t ask again\n   3. No, and tell Claude what to do differently (esc)\n' >"$T/screen"
 bash "$K" --tick >/dev/null
-check "live prompt with the ❯ marker: declined" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "2 4"
+check "live prompt with the ❯ marker: declined" "$(grep -c . "$T/sent") $(grep -c . "$S/for-director.md")" "2 6"
 rm -f "$T/screen"; bash "$K" --tick >/dev/null
 # The loop restarts itself when its code changes (#467 fix 20): a copy of the kit, edited while it runs.
 mkdir -p "$tmp/kc"; cp -R "$kit_src/bin" "$kit_src/lib" "$tmp/kc/"
@@ -113,11 +130,11 @@ bash "$K" --tick >/dev/null
 check "off removed: the lead comes back at the next check" "$(calls)" "5"
 
 # --- Pause (#469 fix 4): the session stays alive, and status says who paused it and why.
-echo "alex: captain paused" >"$S/keeper/pause"
+echo "kate: captain paused" >"$S/keeper/pause"
 rm -f "$T/session"; bash "$K" --tick >/dev/null
 check "pause: the lead session is still kept alive" "$(calls)" "6"
-has "pause: status names who and why" "$(bash "$K" --status)" "(paused: alex: captain paused)"
-check "pause: logged once over two ticks" "$(bash "$K" --tick >/dev/null; grep -c 'paused (alex: captain paused)' "$S/logs/keeper.log")" "1"
+has "pause: status names who and why" "$(bash "$K" --status)" "(paused: kate: captain paused)"
+check "pause: logged once over two ticks" "$(bash "$K" --tick >/dev/null; grep -c 'paused (kate: captain paused)' "$S/logs/keeper.log")" "1"
 rm "$S/keeper/pause"
 
 # --- --say types one line into the lead's window and presses Enter.
@@ -127,16 +144,16 @@ rm -f "$T/session"; bash "$K" --say "hello" 2>/dev/null; rc=$?
 check "say: exit 1 when the lead's window is down" "$rc" "1"
 
 # --- LEAD_SESSION, LEAD_EXTRA_ARGS and LEAD_START_PROMPT_FILE (#469 fix 3).
-write_conf "$KIT_CONF" "LEAD_SESSION=acme-lead" "LEAD_EXTRA_ARGS=--remote-control lead" "LEAD_START_PROMPT_FILE=$tmp/repo/wake.md"
+write_conf "$KIT_CONF" "LEAD_SESSION=robin" "LEAD_EXTRA_ARGS=--remote-control llama" "LEAD_START_PROMPT_FILE=$tmp/repo/wake.md"
 : >"$T/calls"; rm -f "$T/session"; bash "$K" --tick >/dev/null
 c=$(cat "$T/calls")
-has "options: the existing session name is kept" "$c" "new-session -d -s acme-lead -n lead"
-has "options: extra arguments reach claude" "$c" "'--remote-control' 'lead' -- "
-write_conf "$KIT_CONF" "LEAD_SESSION=acme-lead" "LEAD_REMOTE_NAME=Acme Lead on Mac Mini"
+has "options: the existing session name is kept" "$c" "new-session -d -s robin -n lead"
+has "options: extra arguments reach claude" "$c" "'--remote-control' 'llama' -- "
+write_conf "$KIT_CONF" "LEAD_SESSION=robin" "LEAD_REMOTE_NAME=Robin on Office Mac"
 : >"$T/calls"; rm -f "$T/session" "$S/keeper/starts"; bash "$K" --tick >/dev/null
-has "options: a Remote Control name with spaces is one argument" "$(cat "$T/calls")" "--remote-control 'Acme Lead on Mac Mini' -- "
+has "options: a Remote Control name with spaces is one argument" "$(cat "$T/calls")" "--remote-control 'Robin on Office Mac' -- "
 : >"$T/session"; echo "0 0" >"$T/windows"
-has "doctor: the lead is looked for under LEAD_SESSION" "$(GH=$tmp/fake/none KIT_PLATFORM=linux bash "$kit_src/doctor.sh")" "ok    lead: tmux session acme-lead, window 0"
+has "doctor: the lead is looked for under LEAD_SESSION" "$(GH=$tmp/fake/none KIT_PLATFORM=linux bash "$kit_src/doctor.sh")" "ok    lead: tmux session robin, window 0"
 rm -f "$T/session"
 has "options: the wake-up checklist is named in the first message" "$c" "First follow your wake-up checklist in $tmp/repo/wake.md."
 write_conf "$KIT_CONF"; rm -f "$T/session"
@@ -145,6 +162,9 @@ write_conf "$KIT_CONF"; rm -f "$T/session"
 write_conf "$KIT_CONF" "DENIED_TOOLS=mcp__mail__send Bash(rm:*)"
 rm -f "$T/session" "$S/keeper/starts"; bash "$K" --tick >/dev/null
 has "deny list: passed to the lead" "$(tail -n 1 "$T/calls")" "--disallowedTools 'mcp__mail__send' 'Bash(rm:*)' -- 'The keeper started"
+write_conf "$KIT_CONF" "ALLOWED_TOOLS="
+rm -f "$T/session" "$S/keeper/starts"; bash "$K" --tick >/dev/null
+has "empty allowlist: the run-state rules still reach the lead (#500)" "$(tail -n 1 "$T/calls")" "--allowedTools 'Read(/$S/**)' 'Edit(/$S/**)' -- 'The keeper started"
 write_conf "$KIT_CONF"; : >"$T/session"; echo "0 0" >"$T/windows"
 
 # --- install.sh writes kit.conf from the example and stops; it changes nothing outside its folder.
@@ -160,7 +180,7 @@ mkdir -p "$tmp/home"
 { grep -vE '^(CLAUDE_BIN|REPO_DIR|STATE_DIR)=' "$kit_src/kit.conf.example"; echo "CLAUDE_BIN=$tmp/fake/tmux"; echo "REPO_DIR=$tmp/repo"; echo "STATE_DIR=$tmp/home/.coworker"; } >"$tmp/kit2/kit.conf"
 out=$(env -u KIT_CONF HOME="$tmp/home" GH=jq KIT_PLATFORM=linux bash "$tmp/kit2/install.sh"); rc=$?
 check "install, second run: exit 0" "$rc" "0"
-has "install: shows the timer plan" "$out" "medic: */15 * * * * -> example-job-medic.timer"
+has "install: shows the timer plan" "$out" "medic: */5 * * * * -> example-job-medic.timer"
 has "install: prints the next commands" "$out" "$tmp/kit2/bin/install-timers.sh --apply"
 has "install: wrote goals.md" "$out" "Wrote $tmp/kit2/goals.md from the example"
 check "install: only run-state folders in the home folder, no file" "$(find "$tmp/home" -type f | grep -c .)" "0"
@@ -192,7 +212,15 @@ hang) sleep 30 ;;
 esac
 F
 chmod +x "$tmp/fake/claude"; export tmp_args=$tmp/claude-args
-dr() { GH=$tmp/fake/none KIT_PLATFORM=linux KIT_WORKER_SECS=3 bash "$kit_src/doctor.sh" "$@"; }
+# A ps that hides runs older than an hour from doctor's process list (and only that call), so the real
+# claude -p runs on the machine running the test are not mistaken for stuck workers.
+cat >"$tmp/fake/ps" <<'F'
+#!/bin/bash
+[[ $* == "-axo pid=,etime=,args=" ]] || exec /bin/ps "$@"
+/bin/ps "$@" | awk '$2 !~ /-/ && $2 !~ /^[0-9]+:[0-9]+:[0-9]+$/'
+F
+chmod +x "$tmp/fake/ps"
+dr() { PATH=$tmp/fake:$PATH GH=$tmp/fake/none KIT_PLATFORM=linux KIT_WORKER_SECS=3 bash "$kit_src/doctor.sh" "$@"; }
 rm -f "$S/jobs/worker-ok"
 out=$(dr)
 has "doctor: a worker started and reported back" "$out" "ok    worker: one worker started and reported back"

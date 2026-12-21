@@ -16,7 +16,7 @@
 # Off switch: while <state>/keeper/off exists the keeper starts nothing. Write who and why in it:
 #   echo "dana: testing, back by 15:00" > ~/.coworker/keeper/off
 # Pause: while <state>/keeper/pause exists (who and why inside) the keeper keeps the lead's session
-# alive, but no worker starts and the lead loop does not run. A paused captain stays paused.
+# alive, but no worker starts and the lead loop does not run. A paused lead stays paused.
 # Crash guard: after 3 starts in 30 minutes it starts nothing more until the oldest is 30 minutes old.
 # The lead starts with ALLOWED_TOOLS as its allowlist and DENIED_TOOLS as its deny list, so a tool
 # outside the list is refused, not asked about. If a permission or consent prompt shows anyway, each
@@ -43,11 +43,13 @@ case "$KIT_DIR$LEAD_DIR$STATE_DIR$CLAUDE_BIN$CLAUDE_CONFIG_DIR$ALLOWED_TOOLS$DEN
 cmd="exec env"
 [[ -n $CLAUDE_CONFIG_DIR ]] && cmd="$cmd CLAUDE_CONFIG_DIR='$CLAUDE_CONFIG_DIR'"
 cmd="$cmd '$CLAUDE_BIN' --model '$MODEL_LEAD' --permission-mode '$LEAD_PERMISSION_MODE'"
-# The run-state folder sits outside LEAD_DIR, so without --add-dir every Read of it (STATE.md,
-# for-director.md) asks for permission even with Read allowed, and the keeper declines it.
-cmd="$cmd --add-dir '$STATE_DIR'"
+# The run-state folder sits outside LEAD_DIR, so the lead gets Read and Edit rules for it: without
+# them every Read of STATE.md or write to for-director.md asks, and the keeper declines it. Not
+# --add-dir: Claude Code asks "Adding a new directory" at every start for that, and an unattended
+# restart would sit on the question (#500). "//" starts an absolute path in a permission rule.
 read -r -a _allow <<<"$ALLOWED_TOOLS"
-((${#_allow[@]})) && { cmd="$cmd --allowedTools"; for t in "${_allow[@]}"; do cmd="$cmd '$t'"; done; }
+_allow+=("Read(/$STATE_DIR/**)" "Edit(/$STATE_DIR/**)")
+cmd="$cmd --allowedTools"; for t in "${_allow[@]}"; do cmd="$cmd '$t'"; done
 read -r -a _deny <<<"$DENIED_TOOLS"
 ((${#_deny[@]})) && { cmd="$cmd --disallowedTools"; for t in "${_deny[@]}"; do cmd="$cmd '$t'"; done; }
 # The Remote Control name is one argument, spaces and all; LEAD_EXTRA_ARGS is split on spaces.
@@ -59,8 +61,9 @@ cmd="$cmd -- '$prompt'"
 # A permission or consent prompt on the lead's screen: decline it (Escape), note it, and move on.
 # The folder-trust prompt is the exception: it is noted once and left for the Director.
 # The same text the doctor looks for, plus the consent and trust prompts.
-# Claude Code has worded the trust prompt two ways; both are matched (#467 fix 21).
-trust_re='Do you trust the files|Is this a project you created or one you trust|Yes, I trust this folder'
+# Claude Code has worded the trust prompt two ways; both are matched (#467 fix 21). "Adding a new
+# directory" (an --add-dir in LEAD_EXTRA_ARGS) is a trust prompt too: Escape there exits Claude.
+trust_re='Do you trust the files|Is this a project you created or one you trust|Yes, I trust this folder|Adding a new directory'
 prompt_re="Do you want to proceed|Do you want to make this edit|Do you want to allow|$trust_re"
 # A live prompt also shows its options: "❯ 1. Yes" and a numbered "No" line. The phrase alone in the
 # lead's own output (quoting a prompt, say) is not a prompt and is left alone (#476 fix 3).
@@ -70,7 +73,11 @@ decline_prompt() {
   local screen tool
   screen=$("$tm" capture-pane -p -t "=$session:0" 2>/dev/null | tail -n 25)
   local trusted=$STATE_DIR/logs/keeper-trust-prompt
-  if ! { grep -qE "$prompt_re" <<<"$screen" && grep -qE "$yes_re" <<<"$screen" && grep -qE "$no_re" <<<"$screen"; }; then
+  # Claude Code 2.1 shows the trust prompts unnumbered ("❯ No, exit" above "Yes, I trust this
+  # folder"), so those options are matched without a number (#500).
+  local tyes='^[[:space:]]*(❯|>)?[[:space:]]*(1\.[[:space:]]*)?Yes' tno='^[[:space:]]*(❯|>)?[[:space:]]*([0-9]+\.[[:space:]]*)?No,'
+  if grep -qE "$trust_re" <<<"$screen" && grep -qE "$tyes" <<<"$screen" && grep -qE "$tno" <<<"$screen"; then :
+  elif ! { grep -qE "$prompt_re" <<<"$screen" && grep -qE "$yes_re" <<<"$screen" && grep -qE "$no_re" <<<"$screen"; }; then
     rm -f "$trusted"; return 0
   fi
   # Escape on the folder-trust prompt exits Claude, and the keeper would restart it into the same
@@ -118,6 +125,8 @@ recent_starts() {
 
 tick() {
   touch "$state/starts"
+  # The medic runs on its own timer; the keeper is a separate service, so it can see the medic stop.
+  "$KIT_DIR/bin/medic-watch.sh" >/dev/null 2>&1
   if [[ -e $off ]]; then
     [[ -e $state/said-off ]] || { log "off switch is on ($(head -n 1 "$off" | cut -c1-120)); starting nothing"; : >"$state/said-off"; }
     return 0

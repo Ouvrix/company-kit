@@ -17,24 +17,24 @@ out=$(bash "$IT" --print --platform linux --out "$tmp/print"); rc=$?
 check "print: exit 0" "$rc" "0"
 check "print: writes no file" "$(count "$tmp/print")" "0"
 has "print: says nothing was changed" "$out" "Nothing was changed. Run with --apply to install."
-has "print: the plan lists a job" "$out" "medic: */15 * * * * -> acme-job-medic.timer"
+has "print: the plan lists a job" "$out" "medic: */5 * * * * -> acme-job-medic.timer"
 out=$(bash "$IT" --platform macos --out "$tmp/print")
 check "print is the default" "$(count "$tmp/print")" "0"
-has "print, macOS: the plan counts start times" "$out" "medic: */15 * * * * -> acme.job.medic, 4 start times"
+has "print, macOS: the plan counts start times" "$out" "medic: */5 * * * * -> acme.job.medic, 12 start times"
 
 # --- macOS: launchd agents.
 mkdir "$tmp/mac"
 out=$(bash "$IT" --apply --platform macos --out "$tmp/mac"); rc=$?
 check "macOS apply: exit 0" "$rc" "0"
 # A client adds its own jobs beside the kit's five, so only the kit's own files are compared.
-own() { grep -E '(lead-loop|medic|pm-pass|qa-gate|retro|keeper)\.' ; }
+own() { grep -E '(lead-loop|medic|pm-pass|qa-gate|retro|seat-pass|keeper)\.' ; }
 check "macOS: one agent per kit job and the keeper" "$(find "$tmp/mac" -type f | sed 's|.*/||' | own | sort | tr '\n' ' ')" \
-  "acme.job.lead-loop.plist acme.job.medic.plist acme.job.pm-pass.plist acme.job.qa-gate.plist acme.job.retro.plist acme.keeper.plist "
+  "acme.job.lead-loop.plist acme.job.medic.plist acme.job.pm-pass.plist acme.job.qa-gate.plist acme.job.retro.plist acme.job.seat-pass.plist acme.keeper.plist "
 p=$(cat "$tmp/mac/acme.job.medic.plist")
 has "macOS: label carries the client slug" "$p" "<key>Label</key><string>acme.job.medic</string>"
 has "macOS: runs the job runner with the job key" "$p" "<string>/bin/bash</string><string>$kit_src/bin/run-job.sh</string><string>medic</string>"
 has "macOS: a run that ends leaves its workers running (#464 fix 18)" "$p" "<key>AbandonProcessGroup</key><true/>"
-check "macOS: every 15 minutes is 4 start times" "$(grep -c '^<dict>' <<<"$p")" "4"
+check "macOS: every 5 minutes is 12 start times" "$(grep -c '^<dict>' <<<"$p")" "12"
 has "macOS: minute 45 is one of them" "$p" "<dict><key>Minute</key><integer>45</integer></dict>"
 has "macOS: output goes to the run-state logs" "$p" "<string>$tmp/state/logs/timer-medic.out</string>"
 p=$(cat "$tmp/mac/acme.job.pm-pass.plist")
@@ -57,9 +57,9 @@ mkdir "$tmp/linux"
 out=$(bash "$IT" --apply --platform linux --out "$tmp/linux"); rc=$?
 check "Linux apply: exit 0" "$rc" "0"
 check "Linux: a timer and a service per job, and the keeper" "$(find "$tmp/linux" -type f | sed 's|.*/||' | own | sort | tr '\n' ' ')" \
-  "acme-job-lead-loop.service acme-job-lead-loop.timer acme-job-medic.service acme-job-medic.timer acme-job-pm-pass.service acme-job-pm-pass.timer acme-job-qa-gate.service acme-job-qa-gate.timer acme-job-retro.service acme-job-retro.timer acme-keeper.service "
+  "acme-job-lead-loop.service acme-job-lead-loop.timer acme-job-medic.service acme-job-medic.timer acme-job-pm-pass.service acme-job-pm-pass.timer acme-job-qa-gate.service acme-job-qa-gate.timer acme-job-retro.service acme-job-retro.timer acme-job-seat-pass.service acme-job-seat-pass.timer acme-keeper.service "
 t=$(cat "$tmp/linux/acme-job-medic.timer")
-has "Linux: every 15 minutes, with the time zone" "$t" "OnCalendar=*-*-* *:0/15:00 America/Toronto"
+has "Linux: every 5 minutes, with the time zone" "$t" "OnCalendar=*-*-* *:0/5:00 America/Toronto"
 has "Linux: the timer names its service" "$t" "Unit=acme-job-medic.service"
 has "Linux: the timer is wanted by timers.target" "$t" "WantedBy=timers.target"
 has "Linux: weekdays at six hours" "$(cat "$tmp/linux/acme-job-pm-pass.timer")" "OnCalendar=Mon..Fri *-*-* 8,10,12,14,16,18:0:00 America/Toronto"
@@ -113,5 +113,23 @@ p=$(cat "$tmp/bad-mac/acme.job.sunday.plist")
 check "macOS: days 1, 8, 15 in months 1 and 7, Sunday twice: 12 start times" "$(grep -c '^<dict>' <<<"$p")" "12"
 has "macOS: weekday 7 is written as 0" "$p" "<key>Day</key><integer>15</integer><key>Month</key><integer>7</integer><key>Weekday</key><integer>0</integer>"
 check "macOS: a bad schedule writes no agent" "$(find "$tmp/bad-mac" -name 'acme.job.bad.plist' | grep -c .)" "0"
+
+# --- S11.3: a machine installs only its own jobs. Two machine keys on one repo print disjoint sets.
+mkdir "$tmp/mk"
+job_at "$tmp/co3" ops on-a 'schedule: "0 9 * * *"' 'machine: box-a'
+job_at "$tmp/co3" ops on-b 'schedule: "0 10 * * *"' 'machine: box-b'
+cp "$KIT_CONF" "$tmp/kit-a.conf"; cp "$KIT_CONF" "$tmp/kit-b.conf"
+printf 'MACHINE_KEY=box-a\n' >"$tmp/kit-a.conf.local"; printf 'MACHINE_KEY=box-b\n' >"$tmp/kit-b.conf.local"
+plan() { KIT_CONF=$tmp/kit-$1.conf KIT_TOP=$tmp/co3 bash "$IT" --print --platform linux | grep -E '^on-[ab]: [0-9]' | cut -d: -f1 | sed 's/$/: /' | tr -d '\n'; }
+check "machine: box-a prints only its job" "$(plan a)" "on-a: "
+check "machine: box-b prints only its job" "$(plan b)" "on-b: "
+mkdir "$tmp/mk-a"
+KIT_CONF=$tmp/kit-a.conf KIT_TOP=$tmp/co3 bash "$IT" --apply --platform linux --out "$tmp/mk-a" >/dev/null
+check "machine: apply writes box-a's timer only" "$(find "$tmp/mk-a" -name 'acme-job-on-*.timer' | sed 's|.*/||' | tr '\n' ' ')" "acme-job-on-a.timer "
+: >"$tmp/mk-a/acme-job-on-b.timer"
+out=$(KIT_CONF=$tmp/kit-a.conf KIT_TOP=$tmp/co3 bash "$IT" --apply --platform linux --out "$tmp/mk-a")
+has "machine: another machine's leftover timer is removed" "$out" "removed acme-job-on-b.timer: no job on-b"
+out=$(KIT_TOP=$tmp/co3 bash "$IT" --print --platform linux)
+hasnt "machine: no MACHINE_KEY installs no assigned job" "$out" "on-a: 0 9"
 
 finish

@@ -2,6 +2,9 @@
 key: pm-pass
 name: "Project manager pass: every blocked item has an ask that went out, every item has an owner"
 owner: project manager
+objective: "No item is stuck: every blocked item has an ask that went out, and every item has an owner"
+used_by: "the lead"
+enabled: true
 trigger: "schedule: weekdays 08, 10, 12, 14, 16, 18:00; script check first, model only when an item is stuck or a job's last run failed"
 schedule: "0 8,10,12,14,16,18 * * 1-5"
 check: "bin/pm-check.sh"

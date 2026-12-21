@@ -2,6 +2,9 @@
 key: lead-follow-up
 name: "Lead follow-up: the next message for every lead that is due"
 owner: sales
+objective: "No lead goes without its next message on the day it is due"
+used_by: "the salesperson"
+enabled: true
 trigger: "on demand until the company turns sales on: the lead runs bin/run-job.sh lead-follow-up. To put it on a timer, set schedule: to five cron fields and run bin/install-timers.sh --apply"
 schedule: ""
 check: ""

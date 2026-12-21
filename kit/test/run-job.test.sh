@@ -21,12 +21,18 @@ job t-quiet 'allowance: apollo-search' 'schedule: "0 9 * * *"' 'check: "echo not
 job t-switched 'allowance: apollo-search' 'schedule: "0 9 * * *"'
 job t-unscheduled 'allowance: apollo-search'
 job t-spend 'allowance: apollo-search'
+job t-mine 'machine: box-a'
+job t-theirs 'machine: box-b'
 job t-other 'allowance: some-other-pool'
+# S11.2: a job with no objective or no proof is refused (job_at writes both, so these write their own).
+mkdir -p "$tmp/repo/01-agents/tester/jobs/t-noobj" "$tmp/repo/01-agents/tester/jobs/t-noproof"
+printf -- '---\nkey: t-noobj\nowner: tester\nproof: p\ncheck: "echo x; exit 1"\n---\nSteps.\n' >"$tmp/repo/01-agents/tester/jobs/t-noobj/CONTEXT.md"
+printf -- '---\nkey: t-noproof\nowner: tester\nobjective: o\ncheck: "echo x; exit 1"\n---\nSteps.\n' >"$tmp/repo/01-agents/tester/jobs/t-noproof/CONTEXT.md"
 # shellcheck disable=SC2016 # $SAME_OUT is expanded by the job's shell, not here
 job t-same 'check: "cat $SAME_OUT; exit 1"'
 # The old home, kit/jobs/<key>.md, still runs while client repos move (#508). A second role with a
 # job of the same key makes that key fail.
-printf -- '---\nkey: t-legacy\nowner: tester\n---\nSteps for t-legacy.\n' >"$tmp/repo/kit/jobs/t-legacy.md"
+printf -- '---\nkey: t-legacy\nowner: tester\nobjective: o\nproof: p\n---\nSteps for t-legacy.\n' >"$tmp/repo/kit/jobs/t-legacy.md"
 printf -- '---\nkey: t-plain\nowner: tester\n---\nOld steps for t-plain.\n' >"$tmp/repo/kit/jobs/t-plain.md"
 job_at "$tmp/repo" one t-twice; job_at "$tmp/repo" two t-twice
 git init -q --bare "$tmp/origin.git"
@@ -64,10 +70,37 @@ last() { tail -n 1 "$LOG"; }
 reset() { rm -f "$FAKE/calls" "$FAKE/args"; }
 pass_line() { echo "2026-01-05T10:00:00Z $1 proof_before=1 proof_after=0 pass"; }
 
+# --- S11.3: a job assigned to another machine is refused; the machine named in kit.conf.local runs its own.
+printf 'MACHINE_KEY=box-a\n' >"$KIT_CONF.local"
+reset; bash "$RUN" t-theirs; rc=$?
+check "machine: another machine's job exits non-zero" "$([[ $rc -ne 0 ]] && echo nonzero)" "nonzero"
+check "machine: another machine's job starts no model" "$(calls)" "0"
+has "machine: the refusal is logged" "$(last)" "t-theirs fail: job is assigned to machine box-b, this is box-a"
+bash "$RUN" t-mine --dry >/dev/null; rc=$?
+check "machine: this machine's own job runs" "$rc" "0"
+rm -f "$KIT_CONF.local"
+bash "$RUN" t-mine --dry >/dev/null; rc=$?
+check "machine: no MACHINE_KEY refuses an assigned job" "$([[ $rc -ne 0 ]] && echo nonzero)" "nonzero"
+# An empty key means the lower-case host name, as heartbeat.sh reads it.
+mkdir -p "$tmp/hn"; printf '#!/bin/bash\necho Box-A\n' >"$tmp/hn/hostname"; chmod +x "$tmp/hn/hostname"
+PATH=$tmp/hn:$PATH bash "$RUN" t-mine --dry >/dev/null; rc=$?
+check "machine: no MACHINE_KEY falls back to the host name" "$rc" "0"
+
 # --- The check-first rule.
 bash "$RUN" t-ok; rc=$?
 check "check passes: exit 0" "$rc" "0"
 check "check passes: no model call" "$(calls)" "0"
+
+# --- S11.2: the refusal rule. No objective or no proof: exit 1, a refused line, no check, no model.
+for k in t-noobj t-noproof; do
+  reset; out=$(bash "$RUN" $k --dry 2>&1); rc=$?
+  check "$k: --dry is refused, exit 1" "$rc" "1"
+  has "$k: the refusal names the missing field" "$out" "has no ${k#t-no}"
+  has "$k: logged as refused" "$(last)" "$k refused:"
+  reset; bash "$RUN" $k >/dev/null 2>&1; rc=$?
+  check "$k: a real run is refused too, no model call" "$rc $(calls)" "1 0"
+done
+reset; bash "$RUN" t-ok --dry >/dev/null 2>&1; check "a job with both fields passes the rule" "$?" "0"
 has "check passes: logged" "$(last)" "t-ok check ok, no model run: all quiet"
 
 export FAKE_RES=$S/logs/t-work.result
@@ -157,10 +190,10 @@ has "off: logged" "$(last)" "medic skipped: off present (dana: all stop)"
 rm "$S/jobs/off"
 
 # --- The keeper's pause stops the lead loop and no other job (#469 fix 4).
-mkdir -p "$S/keeper"; echo "alex: captain paused for the migration" >"$S/keeper/pause"
+mkdir -p "$S/keeper"; echo "kate: captain paused for the migration" >"$S/keeper/pause"
 bash "$RUN" lead-loop; rc=$?
 check "pause: the lead loop starts no model" "$rc $(calls)" "0 0"
-has "pause: logged with who and why" "$(last)" "lead-loop skipped: pause present (alex: captain paused for the migration)"
+has "pause: logged with who and why" "$(last)" "lead-loop skipped: pause present (kate: captain paused for the migration)"
 bash "$RUN" t-plain >/dev/null
 check "pause: another job still runs" "$(calls)" "1"
 rm "$S/keeper/pause"; : >"$FAKE/calls"
