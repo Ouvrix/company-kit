@@ -12,7 +12,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // The kit's job front matter is one `field: value` per line. A double-quoted value is read as JSON,
-// a single-quoted one as YAML reads it, true and false as booleans, anything else as written.
+// a single-quoted one as YAML reads it, true and false as booleans, anything else as written. `steps` is
+// a one-line JSON list, e.g. steps: ["Read the inbox", "Draft each reply"].
+// A file without it sends the numbered list under its `## Steps` heading.
 export function parseJobFile(text) {
   const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
   if (!m) return null;
@@ -25,9 +27,34 @@ export function parseJobFile(text) {
       try { v = JSON.parse(v); } catch { v = v.slice(1, -1); }
     } else if (v.startsWith("'") && v.endsWith("'") && v.length > 1) v = v.slice(1, -1).replaceAll("''", "'");
     else if (v === 'true' || v === 'false') v = v === 'true';
+    else if (f[1] === 'steps' && v.startsWith('[')) {
+      // A list that does not read is sent as written, so the Board warns about it.
+      try { v = JSON.parse(v); } catch {}
+    }
     fields[f[1]] = v;
   }
   return fields;
+}
+
+// The numbered list under the file's `## Steps` heading, where the Board writes a new job's steps. A
+// wrapped or indented line belongs to the step above it.
+export function parseBodySteps(text) {
+  const steps = [];
+  let inSteps = false, open = false, blank = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^#{1,6} /.test(line)) {
+      if (/^##? /.test(line)) inSteps = /^## Steps[ \t]*$/.test(line);
+      open = false;
+      continue;
+    }
+    if (!inSteps) continue;
+    const item = /^\d+[.)][ \t]+(.*)$/.exec(line);
+    if (item) { steps.push(item[1].trim()); open = true; blank = false; }
+    else if (!line.trim()) blank = true;
+    else if (open && (!blank || /^[ \t]/.test(line))) { steps[steps.length - 1] += ` ${line.trim()}`; blank = false; }
+    else open = false;
+  }
+  return steps;
 }
 
 export function collectJobs(root) {
@@ -44,8 +71,11 @@ export function collectJobs(root) {
     for (const key of readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort()) {
       const file = join(dir, key, 'CONTEXT.md');
       if (!existsSync(file)) continue;
-      const fields = parseJobFile(readFileSync(file, 'utf8'));
-      jobs.push({ ...(fields || {}), ...(coworker ? { coworker: String(coworker) } : {}), key: fields?.key ?? key, path: `01-agents/${role}/jobs/${key}/CONTEXT.md` });
+      const text = readFileSync(file, 'utf8');
+      const fields = parseJobFile(text);
+      // Front matter `steps` wins. A list the Board cannot store is sent too, so the Board warns.
+      const steps = fields && fields.steps === undefined ? parseBodySteps(text) : [];
+      jobs.push({ ...(fields || {}), ...(steps.length ? { steps } : {}), ...(coworker ? { coworker: String(coworker) } : {}), key: fields?.key ?? key, path: `01-agents/${role}/jobs/${key}/CONTEXT.md` });
     }
   }
   return jobs;
@@ -67,8 +97,9 @@ async function main() {
     console.error(`job-sync: the Board answered ${res.status}: ${answer.slice(0, 300)}`);
     process.exit(1);
   }
-  const { synced = [], refused = [], retired = [] } = JSON.parse(answer);
+  const { synced = [], refused = [], retired = [], warnings = [] } = JSON.parse(answer);
   console.log(`job-sync: ${body.commit.slice(0, 7)} synced ${synced.length}: ${synced.join(' ') || '-'}; retired ${retired.length}: ${retired.join(' ') || '-'}`);
+  for (const w of warnings) console.log(`job-sync: warning ${w.path || w.key}: ${w.reason}`);
   for (const r of refused) console.log(`job-sync: refused ${r.path || r.key}: ${r.reason}`);
   if (refused.some((r) => r.reason !== 'unknown_owner')) process.exit(1);
 }
