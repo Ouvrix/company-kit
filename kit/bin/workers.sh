@@ -109,7 +109,7 @@ start)
   nohup env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
     "$CLAUDE_BIN" -p "$text" --model "$model" --max-turns 60 --output-format text \
     --allowedTools "${tool_list[@]}" \
-    --disallowedTools "Read($HOME/.ssh/**)" "Read($STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
+    --disallowedTools "Read(/$HOME/.ssh/**)" "Read(/$STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
     </dev/null >"$W/$name.log" 2>&1 &
   pid=$!; disown "$pid" 2>/dev/null
   printf '%s %s %s\n' "$pid" "$(now_iso)" "$(date +%s)" >"$W/$name.pid"

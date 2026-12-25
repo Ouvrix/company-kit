@@ -127,6 +127,9 @@ FAKE_RESULT=$(pass_line t-plain) bash "$RUN" t-plain; rc=$?
 args=$(tr '\n' ' ' <"$FAKE/args")
 has "tools from kit.conf" "$args" "--allowedTools Bash Read mcp__orders --disallowedTools"
 has "model for a routine job" "$args" "--model routine-model "
+# An absolute path in a permission rule starts with //. With one slash the deny blocks nothing (#875).
+has "deny: ~/.ssh by an absolute-path rule" "$args" " Read(/$HOME/.ssh/**) "
+has "deny: <state>/secrets by an absolute-path rule" "$args" " Read(/$S/secrets/**) "
 check "result line ending in pass: exit 0" "$rc" "0"
 bash "$RUN" t-plain; rc=$?
 check "no result line: exit 1" "$rc" "1"

@@ -10,6 +10,7 @@ WK=$kit_src/bin/workers.sh; W=$tmp/state/workers
 cat >"$tmp/fake/claude" <<'F'
 #!/bin/bash
 echo "brief: $2"; echo "model: $4"; echo "cwd: $(pwd -P)"; echo "seat: ${CLAUDE_CONFIG_DIR:-none}"
+printf '%s\n' "$@" >"$(dirname "$0")/args"
 sleep "$(cat "$(dirname "$0")/secs" 2>/dev/null || echo 30)"
 echo "closed: 7"
 F
@@ -29,6 +30,10 @@ kill -HUP "$pa" 2>/dev/null; sleep 1
 check "start: the hangup at the end of a run doesn't stop it" "$(kill -0 "$pa" 2>/dev/null && echo alive)" "alive"
 check "count: one live worker" "$(bash "$WK" count)" "workers: 1"
 has "start: the worker got the brief" "$(cat "$W/team-a.log")" "brief: Close item 7."
+# An absolute path in a permission rule starts with //. With one slash the deny blocks nothing (#875).
+sleep 1; args=$(tr '\n' ' ' <"$tmp/fake/args")
+has "deny: ~/.ssh by an absolute-path rule" "$args" " Read(/$HOME/.ssh/**) "
+has "deny: <state>/secrets by an absolute-path rule" "$args" " Read(/$tmp/state/secrets/**) "
 has "start: the heavy model" "$(cat "$W/team-a.log")" "model: heavy-model"
 
 # --- A process that only looks like a worker is not counted (the count once said 4 for 0).
