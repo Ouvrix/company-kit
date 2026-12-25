@@ -183,7 +183,7 @@ CLAUDE_CONFIG_DIR=$(seat_dir "$(job_seat "$key")") # the seat this job runs on (
 env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
   "$CLAUDE_BIN" -p "$prompt" --model "$model" --max-turns "$turns" --output-format text \
   --allowedTools "${tool_list[@]}" \
-  --disallowedTools "Read($HOME/.ssh/**)" "Read($STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
+  --disallowedTools "Read(/$HOME/.ssh/**)" "Read(/$STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
   </dev/null >"$run/out.txt" 2>"$run/err.txt" &
 cpid=$!; printf '%s\n' "$cpid" >"$lock/claude.pid"; start=$(date +%s)
 while kill -0 "$cpid" 2>/dev/null; do
