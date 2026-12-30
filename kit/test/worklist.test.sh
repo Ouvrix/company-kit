@@ -211,6 +211,37 @@ out=$(bash "$FJ" --twice --since 2026-12-14T12:00:00Z); rc=$?
 check "failed-jobs --twice --since: only runs after that time count" "$out $rc" "failed jobs: 0 0"
 out=$(RESULTS=$tmp/none.log bash "$FJ"); rc=$?
 check "failed-jobs: no log yet" "$out $rc" "failed jobs: 0 0"
+# A drafts-only hand run and a check waiting on an answer are not faults.
+cat >"$tmp/handrun.log" <<'L'
+2026-12-21T14:04:39Z alpha exit=1 model_exit=2 secs=5 open=3->3 run=/r/alpha-h1 :: no result line written: fail
+2026-12-21T14:06:18Z alpha exit=1 model_exit=0 secs=36 open=3->3 run=/r/alpha-h2 :: 2026-12-21T14:06:11Z alpha proof_before=1 proof_after=1 fail drafts-only hand run: page saved as draft
+2026-12-21T14:11:23Z beta fail: check can't run, no model run: waiting on an answer: /s/coworkers/x is not set (see the job's open question)
+2026-12-21T14:12:23Z beta fail: check can't run, no model run: waiting on an answer: /s/coworkers/x is not set (see the job's open question)
+L
+out=$(RESULTS=$tmp/handrun.log bash "$FJ" --twice); rc=$?
+check "failed-jobs --twice: a drafts-only run and a waiting check are not fails" "$(tail -n 1 <<<"$out") $rc" "failed jobs: 0 0"
+check "failed-jobs: a job waiting on a person stays visible, not ok" "$(grep -c '^job beta waiting on a person: ' <<<"$out") $(grep '^waiting jobs:' <<<"$out")" "1 waiting jobs: 1"
+out=$(RESULTS=$tmp/handrun.log bash "$FJ"); rc=$?
+check "failed-jobs: the hand run's broken start still counts once" "$(sed -n 's/^job \([a-z]*\) last run failed: .*/\1/p' <<<"$out" | tr '\n' ' ')$rc" "alpha 1"
+{ cat "$tmp/handrun.log"; echo "2026-12-21T15:00:00Z beta check ok, no model run: count: 0"; } >"$tmp/handrun2.log"
+out=$(RESULTS=$tmp/handrun2.log bash "$FJ")
+check "failed-jobs: a good run ends the wait" "$(grep -c waiting <<<"$out")" "0"
+{ cat "$tmp/handrun.log"; echo "2026-12-21T15:00:00Z beta fail: worktree /s/wt/beta"; } >"$tmp/handrun2.log"
+out=$(RESULTS=$tmp/handrun2.log bash "$FJ")
+check "failed-jobs: a real fail ends the wait and is listed as failed" "$(grep -c waiting <<<"$out") $(grep -c '^job beta last run failed' <<<"$out")" "0 1"
+# A real fail and then a wait is a wait, until the next real run. The wait doesn't wipe the fails before it.
+cat >"$tmp/failwait.log" <<'L'
+2026-12-21T10:00:00Z beta fail: worktree /s/wt/beta
+2026-12-21T11:00:00Z beta exit=1 secs=10 open=5->5 run=/r/beta-1 :: no result line written: fail
+2026-12-21T12:00:00Z beta fail: check can't run, no model run: waiting on an answer: x is not set
+L
+for a in "" --twice; do
+  out=$(RESULTS=$tmp/failwait.log bash "$FJ" ${a:+"$a"}); rc=$?
+  check "failed-jobs ${a:-(last run)}: failed, then waiting on a person, is only waiting" "$(cut -d: -f1 <<<"$out" | tr '\n' ' ')$(tail -n 1 <<<"$out") $rc" "job beta waiting on a person waiting jobs failed jobs failed jobs: 0 0"
+done
+echo "2026-12-21T13:00:00Z beta fail: worktree /s/wt/beta" >>"$tmp/failwait.log"
+out=$(RESULTS=$tmp/failwait.log bash "$FJ" --twice); rc=$?
+check "failed-jobs --twice: failing again after the wait counts" "$(grep -c '^job beta failed twice running' <<<"$out") $(grep -c waiting <<<"$out") $rc" "1 0 1"
 
 # --- retro-check.sh
 RC=$kit_src/bin/retro-check.sh
@@ -229,6 +260,16 @@ out=$(NOW=$(at 2026-12-15T16:00:00Z) bash "$RC"); rc=$?
 check "retro: a job failed twice running since the last retro, over 24 hours ago" "$(head -n 1 <<<"$out" | cut -c1-41) $rc" "job beta failed twice running: 2026-12-15 1"
 out=$(NOW=$(at 2026-12-22T16:00:00Z) bash "$RC"); rc=$?
 check "retro: a week later the weekly retro is due" "$(head -n 1 <<<"$out") $rc" "weekly: last retro run was 2026-12-14T15:30:00Z 1"
+# A job waiting on a person never makes the retro due, even beside a cause the last retro read.
+cat >"$tmp/wait.log" <<'L'
+2026-12-14T15:00:00Z beta fail: worktree /s/wt/beta
+2026-12-14T15:30:00Z retro exit=0 secs=300 open=5->5 run=/r/retro-1 :: 2026-12-14T15:30Z retro proof_before=0 proof_after=3 pass
+2026-12-15T10:00:00Z beta fail: worktree /s/wt/beta
+2026-12-15T11:00:00Z beta fail: worktree /s/wt/beta
+2026-12-15T12:00:00Z alpha fail: check can't run, no model run: waiting on an answer: x is not set
+L
+out=$(RESULTS=$tmp/wait.log NOW=$(at 2026-12-16T16:00:00Z) bash "$RC"); rc=$?
+check "retro: a job waiting on a person is not a new failure" "$out $rc" "retro not due: last run 2026-12-14T15:30:00Z 0"
 # A scheduled job that has written nothing for a week raises an alarm (#464 fix 11).
 printf -- '---\nkey: delta\nschedule: "0 9 * * 1-5"\n---\n' >"$(jf delta)"
 printf -- '---\nkey: gamma\nschedule: "0 9 * * 1-5"\n---\n' >"$(jf gamma)"
@@ -243,7 +284,11 @@ check "retro: the alarm waits 24 hours after the last retro" "$rc" "0"
 echo "off: Dana, on holiday" >"$tmp/off-delta"
 out=$(NOW=$(at 2026-12-25T16:00:00Z) bash "$RC"); rc=$?
 check "retro: a job switched off raises no alarm" "$out $rc" "retro not due: last run 2026-12-23T16:00:00Z 0"
-rm "$tmp/off-delta"; : >"$(jf delta)"; : >"$(jf gamma)"
+rm "$tmp/off-delta"
+printf -- '---\nkey: delta\nschedule: "0 9 * * 1-5"\nenabled: false\n---\n' >"$(jf delta)"
+out=$(NOW=$(at 2026-12-25T16:00:00Z) bash "$RC"); rc=$?
+check "retro: a job paused in its file raises no alarm" "$out $rc" "retro not due: last run 2026-12-23T16:00:00Z 0"
+: >"$(jf delta)"; : >"$(jf gamma)"
 # A failure the last retro already read waits on its fix, not on a new retro (retro 2026-12-19).
 cat >"$tmp/rc2.log" <<'L'
 2026-12-18T10:00:00Z beta fail: check can't run, no model run: mail: app control timed out
@@ -282,5 +327,15 @@ has "lead-check: lists what waits to be accepted" "$out" "12${T}delivered${T}kat
 echo '[]' >"$FIX/issues.json"
 out=$(bash "$kit_src/bin/lead-check.sh"); rc=$?
 check "lead-check: an empty list still starts the lead, for the goals" "$(head -n 1 <<<"$out") $rc" "open: 0 1"
+
+# GH in kit.conf names the gh program the adapter runs (#578): the work list reads the right account.
+mkdir -p "$tmp/other"; sed 's/fake gh/other gh/' "$tmp/fake/gh" >"$tmp/other/gh"; chmod +x "$tmp/other/gh"
+echo '[{"number":1,"title":"a","labels":[],"comments":[]}]' >"$FIX/issues.json"
+check "GH: absent from kit.conf, the caller's GH is kept" "$(bash "$WL" open-count)" "open: 1"
+write_conf "$KIT_CONF" "GH=$tmp/nowhere/gh"
+has "GH: kit.conf's value is the program run (a missing one fails the list)" "$(bash "$WL" open-count 2>&1)" "$tmp/nowhere/gh: No such file"
+write_conf "$KIT_CONF" "GH=$tmp/other/gh"
+GH=$tmp/nowhere/gh check "GH: kit.conf wins over the environment" "$(bash "$WL" open-count 2>&1 | head -n 1)" "open: 1"
+write_conf "$KIT_CONF"
 
 finish

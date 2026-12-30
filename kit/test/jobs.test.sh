@@ -7,8 +7,10 @@ set -uo pipefail
 # shellcheck source=helpers.sh
 . "$(dirname "$0")/helpers.sh"
 
-mkdir -p "$tmp/repo/kit" "$tmp/fake" "$tmp/fix"
-cp -R "$kit_src/bin" "$kit_src/lib" "$kit_src/adapters" "$tmp/repo/kit/"
+mkdir -p "$tmp/repo/kit"; cp -R "$kit_src/bin" "$kit_src/lib" "$tmp/repo/kit/"
+if ((own_jobs)); then echo "skip: this company has its own jobs, so only job-lint is tested"; else
+mkdir -p "$tmp/fake" "$tmp/fix"
+cp -R "$kit_src/adapters" "$tmp/repo/kit/"
 # A job's one home is 01-agents/<role>/jobs/<key>/CONTEXT.md, so the test repo carries 01-agents/
 # beside kit/, as a company's repo does.
 cp -R "$agents_src" "$tmp/repo/01-agents"
@@ -28,6 +30,7 @@ RUN=$tmp/repo/kit/bin/run-job.sh; LOG=$tmp/state/jobs/results.log
 cat >"$tmp/fake/gh" <<'F'
 #!/bin/bash
 q=; for ((i = 1; i <= $#; i++)); do [[ ${!i} == --jq ]] && { j=$((i + 1)); q=${!j}; }; done
+[[ "$1 $2" == "pr list" ]] && exec jq -r "$q" "$FIX/prs.json"
 [[ "$1 $2" == "issue list" ]] || { echo "fake gh: unexpected $*" >&2; exit 1; }
 jq -r "$q" "$FIX/issues.json"
 F
@@ -82,6 +85,21 @@ out=$(bash "$RUN" medic --dry)
 has "medic: the check is doctor's FAIL lines" "$out" "FAIL  lead: no live window 0 in tmux session acme-lead"
 hasnt "medic: no ok lines are handed to the model" "$out" "ok    kit.conf"
 
+# --- memory-pass (#557): an open memory-* pull request holds the whole run, so no note is folded or sent twice.
+mkdir -p "$tmp/repo/04-memory/_inbox"
+echo '2026-12-20 Dana prefers short replies (source: chat)' >"$tmp/repo/04-memory/_inbox/lead.md"
+git -C "$tmp/repo" add 04-memory
+git -C "$tmp/repo" -c user.name=test -c user.email=test@example.com commit -q -m "a note"
+git -C "$tmp/repo" push -q origin main
+echo '[]' >"$FIX/prs.json"
+out=$(bash "$RUN" memory-pass --dry)
+has "memory-pass: the check hands the note to the model" "$out" "notes: 1"
+has "memory-pass: the run may use Honcho" "$out" "tools: Bash Read Edit Write Grep Glob WebFetch mcp__plugin_honcho_honcho"
+echo '[{"headRefName":"memory-2026-12-25","url":"https://example.com/pull/2"}]' >"$FIX/prs.json"
+bash "$RUN" memory-pass; rc=$?
+has "memory-pass: held while its pull request is open, no model run" "$(tail -n 1 "$LOG") $rc" \
+  "memory-pass check ok, no model run: held: an open memory pull request comes first: https://example.com/pull/2"
+
 # --- With an empty list: pm-pass and qa-gate start no model; the lead still starts, for the goals.
 echo '[]' >"$FIX/issues.json"
 bash "$RUN" pm-pass; rc=$?
@@ -91,10 +109,11 @@ has "empty list: qa-gate ends at its check" "$(tail -n 1 "$LOG") $rc" "qa-gate c
 out=$(bash "$RUN" lead-loop --dry)
 has "empty list: the lead still starts" "$out" "open: 0"
 check "no model was called in this file" "$(if [[ -e $tmp/fake/calls ]]; then echo called; else echo none; fi)" "none"
+fi
 
 # --- bin/job-lint.sh: the rule CI runs in the template and in a client's repo (S11.2).
 LINT=$kit_src/bin/job-lint.sh
-out=$(bash "$LINT" "$agents_src"/*/jobs/*/CONTEXT.md 2>&1); check "job-lint: the template's jobs pass" "$?" "0"
+((own_jobs)) || { out=$(bash "$LINT" "$agents_src"/*/jobs/*/CONTEXT.md 2>&1); check "job-lint: the template's jobs pass" "$?" "0"; }
 mkdir -p "$tmp/lint/a" "$tmp/lint/b" "$tmp/lint/c"
 printf -- '---\nkey: a\nproof: p\n---\n' >"$tmp/lint/a/CONTEXT.md"
 printf -- '---\nkey: b\nobjective: "  "\nproof: p\n---\n' >"$tmp/lint/b/CONTEXT.md"
@@ -104,5 +123,37 @@ check "job-lint: no objective is refused" "$rc" "1"; has "job-lint: names the jo
 out=$(bash "$LINT" "$tmp/lint/b/CONTEXT.md" 2>&1); check "job-lint: a blank objective is refused" "$?" "1"
 out=$(bash "$LINT" "$tmp/lint/c/CONTEXT.md" 2>&1); rc=$?
 check "job-lint: enabled must be true or false" "$rc" "1"; has "job-lint: names enabled" "$out" "enabled: is maybe"
+# A pause the kit can't read is refused, not run as if on (#924); an empty `enabled:` is unset.
+for v in 'enabled : false' '  enabled: false' 'Enabled: false' 'enabled: False' 'enabled: false # Dana'; do
+  printf -- '---\nkey: c\nobjective: o\nproof: p\n%s\n---\n' "$v" >"$tmp/lint/c/CONTEXT.md"
+  bash "$LINT" "$tmp/lint/c/CONTEXT.md" >/dev/null 2>&1; check "job-lint: [$v] is refused" "$?" "1"
+done
+for v in 'enabled: false' 'enabled: "true"' 'enabled:' 'name: what enabled: means'; do
+  printf -- '---\nkey: c\nobjective: o\nproof: p\n%s\n---\nenabled : x\n' "$v" >"$tmp/lint/c/CONTEXT.md"
+  bash "$LINT" "$tmp/lint/c/CONTEXT.md" >/dev/null 2>&1; check "job-lint: [$v] passes" "$?" "0"
+done
+# S11.7: a job's `spec:` must name a file in the repo and a heading in it.
+mkdir -p "$tmp/repo/00-company/specs" "$tmp/lint/d" "$tmp/lint/e" "$tmp/lint/f"
+printf '# Lead\n\n## Morning Brief\n' >"$tmp/repo/00-company/specs/lead.md"
+for x in "d:lead.md#morning-brief" "e:nobody.md#x" "f:lead.md#no-such"; do
+  printf -- '---\nkey: %s\nobjective: o\nproof: p\nspec: 00-company/specs/%s\n---\n' "${x%%:*}" "${x#*:}" >"$tmp/lint/${x%%:*}/CONTEXT.md"
+done
+bash "$tmp/repo/kit/bin/job-lint.sh" "$tmp/lint/d/CONTEXT.md" >/dev/null 2>&1; check "job-lint: a spec: that resolves passes" "$?" "0"
+out=$(bash "$tmp/repo/kit/bin/job-lint.sh" "$tmp/lint/e/CONTEXT.md" 2>&1); check "job-lint: a missing spec file is refused" "$?" "1"; has "job-lint: names the spec file" "$out" "nobody.md is not a file"
+out=$(bash "$tmp/repo/kit/bin/job-lint.sh" "$tmp/lint/f/CONTEXT.md" 2>&1); check "job-lint: a missing section is refused" "$?" "1"; has "job-lint: names the section" "$out" "no section #no-such"
+# A note after the section, and a job that follows no spec.
+sl() { printf -- '---\nkey: g\nobjective: o\nproof: p\nspec: "%s"\n---\n' "$1" >"$2"; bash "$tmp/repo/kit/bin/job-lint.sh" "$2" 2>&1; }
+mkdir -p "$tmp/lint/g" "$tmp/wt/00-company/specs" "$tmp/wt/01-agents/lead/jobs/g"; g=$tmp/lint/g/CONTEXT.md
+sl "00-company/specs/lead.md#morning-brief (weekdays) and #later: first pass" "$g" >/dev/null; check "job-lint: a note after the section is allowed" "$?" "0"
+sl "00-company/specs/lead.md#no-such (weekdays)" "$g" >/dev/null; check "job-lint: a wrong section with a note is still refused" "$?" "1"
+sl "none: kit machinery, not a staff job" "$g" >/dev/null; check "job-lint: none with a reason passes" "$?" "0"
+sl "none yet: the Director has not agreed one" "$g" >/dev/null; check "job-lint: none yet with a reason passes" "$?" "0"
+sl "none:" "$g" >/dev/null; check "job-lint: none with no reason is refused" "$?" "1"
+printf '# Lead\n\n**What good looks like (day/night):**\nCalm.\n\n**The job:** answer mail.\nA **note:** in a line\n' >"$tmp/repo/00-company/specs/bold.md"
+sl "00-company/specs/bold.md#what-good-looks-like" "$g" >/dev/null; check "job-lint: a bold label is a section, its brackets left out" "$?" "0"
+sl "00-company/specs/bold.md#the-job" "$g" >/dev/null; check "job-lint: a bold label with its text on the same line" "$?" "0"
+sl "00-company/specs/bold.md#note" "$g" >/dev/null; check "job-lint: a bold word inside a line is no section" "$?" "1"
+printf '# New\n\n## Only On Main\n' >"$tmp/wt/00-company/specs/new.md"
+sl "00-company/specs/new.md#only-on-main" "$tmp/wt/01-agents/lead/jobs/g/CONTEXT.md" >/dev/null; check "job-lint: the spec is read in the job's own repo, not the kit's" "$?" "0"
 
 finish

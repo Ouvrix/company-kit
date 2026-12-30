@@ -7,6 +7,7 @@ set -uo pipefail
 . "$(dirname "$0")/helpers.sh"
 skill=$kit_src/../.claude/skills/run-workers
 [[ -d $skill ]] || skill=$kit_src/../company-template/.claude/skills/run-workers
+if [[ ! -d $skill && -f $kit_src/kit.conf ]]; then echo "skip: this company has no run-workers skill"; finish; exit; fi
 RW=$skill/run-workers.sh
 check "the skill and its script exist" "$([[ -f $skill/SKILL.md && -x $RW ]] && echo yes)" "yes"
 mkdir -p "$tmp/fake" "$tmp/seat2" "$tmp/co"

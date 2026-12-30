@@ -25,6 +25,8 @@ Each has a `SOURCE.md` (repository, commit, licence, security review, changes) a
 |---|---|
 | `plan-writer` | Turns a plain description of work into a plan in `02-plans/01-planning/`. |
 | `run-workers` | The lead starts, watches and stops headless workers, each in its own git worktree on a named seat. |
+| `medic-switch` | A person starts, checks or turns off the Medic on their own computer (`kit/bin/medic.sh`). |
+| `install-artifacts` | The lead publishes the pages in `artifacts/` in their own Claude, declares each page's Board capability and shares it inside the company. |
 
 A new public skill goes through the same steps: licence first, then a read of every file for
 network calls, shell commands and secrets handling, then a `SOURCE.md`.

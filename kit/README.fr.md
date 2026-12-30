@@ -20,7 +20,7 @@ ou non.
 | Boucle du principal | Ferme du travail : lance des travailleurs, fait tester leur travail, livre ce qui est approuvé, vérifie chaque raison pour laquelle du travail attend. Dès qu'un travailleur fait rapport, il en lance un autre. Sans rien à faire, il travaille les objectifs de `goals.md` | jours de semaine, toutes les 20 minutes, de 8 h à 17 h 40 |
 | Gestionnaire de projet | Vérifie que chaque élément en attente montre qui a été sollicité et quand, et que chaque élément a un responsable | jours de semaine, toutes les 2 heures, de 8 h à 18 h |
 | AQ | Teste pour vrai le travail terminé avant qu'on vous demande de l'accepter | jours de semaine, de 9 h à 17 h, aux heures impaires |
-| Médecin | Vérifie la machine : disque, principal, minuteries, liste de travail | toutes les 15 minutes |
+| Médecin | Vérifie la machine : disque, principal, minuteries, liste de travail. Quand le disque manque de place, il nettoie d'abord le disque de Colima, si Colima tourne | toutes les 5 minutes |
 | Passe des sièges | Compte chaque processus Claude et chaque tâche planifiée de la machine avec le siège qu'ils utilisent, arrête les sessions inactives depuis plus de 24 heures qu'aucune tâche, aucun travailleur ni le gardien ne possède, et déplace les tâches vers le siège qui a le plus de marge, l'autre restant en réserve. Ce qui est arrêté ou déplacé va dans `for-director.md` | chaque jour, 7 h |
 | Rétro | Lit les résultats de la semaine, nomme les trois problèmes qui ont coûté le plus et propose un correctif pour chacun | une fois par semaine, quand une tâche échoue deux fois de suite, et quand une tâche n'a rien écrit depuis une semaine |
 
@@ -74,7 +74,8 @@ le principal relit et fusionne, ou refuse, comme toute autre.
   les processus Claude et les tâches planifiées avec le siège de chacun, arrête les sessions
   inactives que personne ne possède et garde les tâches sur le siège qui a le plus de marge
   (`bin/seats.sh`, lancé par la tâche `seat-pass`). Votre deuxième siège, s'il y en a un, est
-  `CLAUDE_CONFIG_DIR_BACKUP` dans `kit.conf`.
+  `CLAUDE_CONFIG_DIR_BACKUP` dans `kit.conf`. Si le siège du principal le refuse (limite
+  d'utilisation, déconnexion ou crédit épuisé), le gardien relance le principal sur l'autre siège.
 - **Il fait grandir l'entreprise.** Plus de revenus et moins de temps perdu pour votre équipe :
   `goals.md` donne les chiffres à faire bouger.
 - **Il soutient votre équipe directement.** Vos gens s'adressent au principal, et c'est lui qui les
@@ -116,9 +117,15 @@ prochaine personne sache pourquoi. Supprimez le fichier pour remettre la pièce 
 
 Lancez `./doctor.sh` dans le dossier de la trousse. Il affiche une ligne par pièce, `ok` ou `FAIL`,
 et dit quoi faire pour chaque échec. Une fois par jour, il lance aussi un vrai travailleur avec une
-tâche d'une ligne, pour prouver que le principal peut confier du travail. Après tout redémarrage de
+tâche d'une ligne, pour prouver que le principal peut confier du travail. La tâche du médecin lance
+`./doctor.sh --fails --record` toutes les 5 minutes et garde son résultat dans `<state>/doctor-last`
+(secondes epoch, heure UTC, code de sortie, puis les lignes) ; la surveillance de trousse d'Ouvrix lit
+ce fichier et signale un résultat vieux de plus de 20 minutes. Une exécution par SSH ne peut pas lire
+le trousseau et affiche de faux FAIL : lisez le fichier ou lancez `./doctor.sh` sur la machine. Après tout redémarrage de
 la machine, attendez deux minutes et relancez-le : le principal et chaque minuterie doivent revenir
-sans que personne ne touche à la machine.
+sans que personne ne touche à la machine. Avec `RETIRED_NAME` renseigné dans `kit.conf`, il échoue
+aussi quand un chemin de la trousse, une unité systemd, un LaunchAgent ou une ligne de crontab dépend
+encore de ce nom (#596).
 
 ## Tout retirer
 
@@ -135,9 +142,11 @@ Votre liste de travail, votre dépôt et votre compte Claude restent intacts.
 |---|---|
 | `kit.conf` | chaque fait sur cette machine et cette entreprise ; aucun mot de passe |
 | `goals.md` | les objectifs permanents |
+| `kit.keep` | facultatif : les fichiers du dossier de la trousse qui sont à vous, un chemin par ligne. Une mise à jour de la trousse ([`bin/kit-update.sh`](bin/kit-update.sh)) ne les modifie ni ne les supprime jamais |
 | [`JOBS.md`](JOBS.md) | comment une tâche s'écrit et s'exécute (en anglais). Chaque tâche est `01-agents/<rôle>/jobs/<clé>/CONTEXT.md` dans le dépôt de l'entreprise |
 | [`INSTALL.md`](INSTALL.md) | comment le collègue installe la trousse (en anglais) |
 | [`closing-worker.md`](closing-worker.md) | la consigne que le principal donne à chaque travailleur (en anglais) |
 | `~/.coworker/workers/` | chaque travailleur lancé par le principal : son fichier PID et son journal. `bin/workers.sh list` montre ceux qui tournent encore |
 | `~/.coworker/jobs/results.log` | une ligne par exécution de tâche : ce qui s'est passé |
+| `~/.coworker/tmp/` | un dossier temporaire par tâche ou travailleur en cours (son `TMPDIR`), supprimé à la fin de la tâche ; celui d'une tâche interrompue ou d'un travailleur terminé est supprimé au démarrage suivant. [`lib/run-tmp.sh`](lib/run-tmp.sh) |
 | `~/.coworker/for-director.md` | ce qui vous attend |

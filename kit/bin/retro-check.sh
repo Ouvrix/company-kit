@@ -6,7 +6,7 @@
 #     the failure's reason is new (one the log showed before that retro was already read);
 #   - a scheduled job has written nothing to the results log for 7 days (its timer may be gone),
 #     the log itself is over 7 days old, and the last retro is over 24 hours old (#464 fix 11).
-#     A job with an off switch (<state>/jobs/off-<key>, or <state>/jobs/off) is left out.
+#     A job with an off switch (<state>/jobs/off-<key>, or <state>/jobs/off) or `enabled: false` is left out.
 # Prints one line per reason; a silent job's line starts `alarm:`. Exit 1 when the retro is due, 0 when it is not.
 # RESULTS, KIT_TOP and NOW (epoch seconds) can be set from the environment (the tests do).
 set -uo pipefail
@@ -30,6 +30,7 @@ silent() {
     [[ -f $f ]] || continue
     key=$(fm key "$f"); sched=$(fm schedule "$f")
     [[ -n $key && -n $sched && ! -f $offdir/off-$key ]] || continue
+    job_paused "$f" && continue
     lastrun=$(awk -v k="$key" '$2 == k && $1 > t { t = $1 } END { print t }' "$RESULTS")
     [[ -n $lastrun && ! $lastrun < $week_ago ]] && continue
     printf 'alarm: job %s has written nothing to the results log since %s; check its timer (doctor.sh)\n' "$key" "${lastrun:-the log began}"
@@ -51,7 +52,7 @@ fi
 new_failures() {
   local l job reason
   while IFS= read -r l; do
-    [[ $l == job\ * ]] || continue
+    [[ $l == job\ * && $l != *" waiting on a person: "* ]] || continue
     job=${l#job }; job=${job%% *}
     reason=${l#*" $job fail: "}
     # grep reads to the end (no -q): closing the pipe early fails awk under pipefail on a long log.

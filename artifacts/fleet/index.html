@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fleet</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #1a7f37; --warn: #b08800; --fail: #cf222e; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 960px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: 13px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+</style>
+</head>
+<body>
+<h1>Fleet</h1>
+<p class="muted">The computers your company's agents run on, from the Ouvrix Board. <span id="fresh"></span></p>
+<p id="notice" role="status"></p>
+<div id="list"><p class="muted">Loading…</p></div>
+
+<script>
+// The Ouvrix fleet page (Ouvrix/ouvrix#573), read only. Every value from the connector is set with
+// textContent, never as markup. The page calls only the tools declared in capabilities.json beside it.
+const SERVER = 'Ouvrix Board';
+const HEALTH = { green: ['Healthy', 'ok'], amber: ['Late', 'warn'], red: ['Down', 'fail'], waiting: ['Waiting', ''] };
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; return e; };
+
+function notice(text, cls) { const n = $('notice'); n.textContent = text || ''; n.className = cls || ''; }
+
+function payloadOf(result) {
+  if (result && result.payload != null) return typeof result.payload === 'string' ? JSON.parse(result.payload) : result.payload;
+  const block = result && Array.isArray(result.content) && result.content.find((c) => c.type === 'text');
+  return block ? JSON.parse(block.text) : null;
+}
+
+function errorText(err) {
+  const m = (err && (err.message || err.error || err.code)) || String(err);
+  return typeof m === 'string' ? m : 'The Board refused that.';
+}
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString() : 'never');
+
+function render(data) {
+  const machines = (data && Array.isArray(data.machines)) ? data.machines : [];
+  const list = $('list');
+  list.replaceChildren();
+  if (!machines.length) { list.append(el('p', 'No computer to show yet.', 'muted')); return; }
+  const table = el('table');
+  const head = el('tr');
+  for (const h of ['Computer', 'Owner', 'Last heartbeat', 'Last sync', 'Health']) head.append(el('th', h));
+  table.append(head);
+  for (const m of machines) {
+    const tr = el('tr');
+    const name = el('td');
+    name.append(el('div', m.machine));
+    name.append(el('div', [m.system, `${m.jobs} job${m.jobs === 1 ? '' : 's'}`].filter(Boolean).join(' · '), 'muted'));
+    if (m.waiting_for_confirmation) name.append(el('div', 'Waiting for you to confirm this computer.', 'warn'));
+    if (Array.isArray(m.switched_off) && m.switched_off.length) name.append(el('div', `Switched off on this computer: ${m.switched_off.includes('*') ? 'every job' : m.switched_off.join(', ')}`, 'warn'));
+    const sync = el('td', when(m.last_sync_at));
+    if (m.last_sync_result === 'fail') sync.append(el('div', 'Last sync failed', 'fail'));
+    const [word, cls] = HEALTH[m.health] || [m.health, ''];
+    tr.append(name, el('td', m.owner || ''), el('td', when(m.last_heartbeat_at)), sync, el('td', word, cls));
+    table.append(tr);
+  }
+  list.append(table);
+}
+
+(async () => {
+  let mcp = null;
+  try { mcp = window.claude ? await window.claude.use('mcp') : null; } catch { mcp = null; }
+  if (!mcp) {
+    $('list').replaceChildren(el('p', 'This page needs the Ouvrix Board connector. Connect it in Claude (Settings › Connectors), then open the page again.', 'muted'));
+    return;
+  }
+  mcp.watchTool(SERVER, 'my_machines', {}, (event) => {
+    if (event.type === 'data') {
+      try { notice(''); render(payloadOf(event.result)); } catch (e) { notice(errorText(e), 'fail'); }
+      const at = event.cache && event.cache.storedAt;
+      $('fresh').textContent = at ? `Updated ${new Date(at).toLocaleString()}.` : '';
+    } else if (event.type === 'error') {
+      // Never leave old rows up after a refusal: the viewer may no longer be allowed to see them.
+      $('list').replaceChildren();
+      $('fresh').textContent = '';
+      notice(errorText(event.error || event), 'fail');
+    }
+  }, { refetchInterval: 60000 });
+})();
+</script>
+</body>
+</html>

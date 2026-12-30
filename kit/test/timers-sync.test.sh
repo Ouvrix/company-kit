@@ -14,8 +14,9 @@ git -C "$tmp/co" branch -q --set-upstream-to=origin/main main 2>/dev/null
 mkdir -p "$tmp/fake"; printf '#!/bin/bash\necho "$@" >>"%s/installs"\n' "$tmp" >"$tmp/fake/install"; chmod +x "$tmp/fake/install"
 export INSTALL_TIMERS=$tmp/fake/install FETCH_EVERY=0
 write_conf "$KIT_CONF" "BRANCH=main"; sed -i.bak "s#^REPO_DIR=.*#REPO_DIR=$tmp/co#" "$KIT_CONF"
-push_change() { # <file-under-repo> <text>: a second clone pushes a commit to origin
+push_change() { # <file-under-repo> <text> [new]: a second clone pushes a commit to origin; new replaces the file
   rm -rf "$tmp/other"; git clone -q "$tmp/origin.git" "$tmp/other" 2>/dev/null
+  [[ ${3:-} == new ]] && rm -f "$tmp/other/$1"
   mkdir -p "$(dirname "$tmp/other/$1")"; echo "$2" >>"$tmp/other/$1"
   git -C "$tmp/other" add -A; git -C "$tmp/other" commit -qm change; git -C "$tmp/other" push -q origin HEAD:main 2>/dev/null
 }
@@ -115,4 +116,25 @@ check "  clean again: it follows, ok line" "$(tail -n 1 "$ST/logs/timers-sync.lo
 echo mine >>"$tmp/co/notes.txt"; push_change 01-agents/medic/jobs/medic/CONTEXT.md "with local notes"; rm -f "$ST/jobs/last-fetch"
 bash "$TS"; rc=$?
 check "unsaved change elsewhere: exit 0, applied, local file kept" "$rc|$(installs)|$(cat "$tmp/co/notes.txt")" "0|5|mine"
+# The medic job runs it from its own detached worktree under <state>/wt: the shared clone's copy runs.
+mkdir -p "$tmp/co/kit"; cp -R "$kit_src/bin" "$kit_src/lib" "$tmp/co/kit/"
+git -C "$tmp/co" add kit; git -C "$tmp/co" commit -qm kit; git -C "$tmp/co" push -q origin HEAD:main 2>/dev/null
+git -C "$tmp/co" worktree add -q --detach "$ST/wt/medic" HEAD
+push_change 01-agents/medic/jobs/medic/CONTEXT.md "seen from a job worktree"; rm -f "$ST/jobs/last-fetch"
+(unset KIT_TOP; bash "$ST/wt/medic/kit/bin/timers-sync.sh"); rc=$?
+check "from a job worktree: exit 0, the shared clone follows, applied" \
+  "$rc|$(git -C "$tmp/co" rev-parse HEAD)|$(installs)" "0|$(git -C "$tmp/origin.git" rev-parse main)|6"
+
+# A pause merged on main removes the job's timer at the next sync, and a resume puts it back (#924). The
+# real installer runs here, writing into a folder and loading nothing.
+printf '#!/bin/bash\nexec bash "%s/bin/install-timers.sh" "$@" --platform linux --out "%s"\n' "$kit_src" "$tmp/units" >"$tmp/fake/real"
+export INSTALL_TIMERS=$tmp/fake/real; mkdir "$tmp/units"
+set_job() { # <true|false>: the nightly job lands on main with it, then the sync runs
+  push_change 01-agents/ops/jobs/nightly/CONTEXT.md "$(printf -- '---\nkey: nightly\nobjective: o\nproof: p\nschedule: "0 2 * * *"\nenabled: %s\n---' "$1")" new
+  rm -f "$ST/jobs/last-fetch"; bash "$TS"
+}
+nightly() { find "$tmp/units" -name 'acme-job-nightly.*' | grep -c .; }
+set_job true; check "sync: an enabled job gets its timer" "$?|$(nightly)" "0|2"
+set_job false; check "sync: a merged pause removes it" "$?|$(nightly)" "0|0"
+set_job true; check "sync: a merged resume installs it again" "$?|$(nightly)" "0|2"
 finish

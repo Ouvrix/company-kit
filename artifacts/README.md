@@ -6,15 +6,15 @@ each call runs with the signed-in person's own connection, so each person sees a
 the Board lets them.
 
 The company's lead publishes them from here in the lead's own Claude and shares them inside the
-company, following **Install** below. (These steps move into a lead skill,
-`.claude/skills/install-artifacts/SKILL.md`, in a follow-up.)
+company with the lead skill `.claude/skills/install-artifacts/SKILL.md`; **Install** below is
+the same steps.
 
 | Page | Folder | Board tools it calls | State |
 |---|---|---|---|
 | Jobs | `jobs/` | `my_coworkers`, `run_job`, `pause_job`, `resume_job`, `update_job`, `create_job` | ready |
-| Fleet | | | not built yet |
-| Plans | | | not built yet |
-| Tasks | | | not built yet |
+| Fleet | `fleet/` | `my_machines` (read only) | ready |
+| Plans | `plans/` | `my_plans` (read only) | ready |
+| Tasks | `tasks/` | `my_tasks` (read only) | ready |
 | Agent factory | | | parked (S9.2) |
 
 ## Each page's folder
@@ -28,7 +28,10 @@ company, following **Install** below. (These steps move into a lead skill,
 
 The lead does every step, in the lead's own Claude on the company's Claude Team or Enterprise.
 Ouvrix is not needed. First, the **Ouvrix Board** connector is connected (Settings › Connectors)
-and `my_coworkers` answers. Each person who opens a page needs the same connector connected as
+and `my_coworkers` answers. For **Fleet**, **Plans** and **Tasks**, the person opening the page needs a person's own connection:
+they refuse an AI coworker's. An owner sees everything, anyone else what is theirs or their AI
+coworker's. **Plans** and **Tasks** read this company's own GitHub repo, which Ouvrix connects to the
+Board once; until then they say it is not connected. Each person who opens a page needs the same connector connected as
 themselves: the page runs on their connection, never on the lead's.
 
 For each page marked ready above:
@@ -40,7 +43,8 @@ For each page marked ready above:
    `capabilities.json`: the `mcp` capability for the server **Ouvrix Board** and the tools listed,
    no others. If the connector shows under another name, use that name in the declaration and in
    the page's `SERVER` line, and say so on the work list.
-4. Open it. It lists the coworkers and their jobs. If it says the connector is missing, connect it
+4. Open it. Jobs lists the coworkers and their jobs, Fleet the computers, Plans the plans in
+   `02-plans/`, Tasks the repo's open issues. If it says the connector is missing, connect it
    and open the page again.
 5. Share it with the organization (Share › your organization).
 6. Ask one person at the company to open it in Claude Desktop and say what they see. Record the

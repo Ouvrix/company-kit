@@ -9,7 +9,7 @@ write_conf "$KIT_CONF" "MAX_WORKERS=2"
 WK=$kit_src/bin/workers.sh; W=$tmp/state/workers
 cat >"$tmp/fake/claude" <<'F'
 #!/bin/bash
-echo "brief: $2"; echo "model: $4"; echo "cwd: $(pwd -P)"; echo "seat: ${CLAUDE_CONFIG_DIR:-none}"
+echo "tmpdir: $TMPDIR"; echo "brief: $2"; echo "model: $4"; echo "cwd: $(pwd -P)"; echo "seat: ${CLAUDE_CONFIG_DIR:-none}"
 printf '%s\n' "$@" >"$(dirname "$0")/args"
 sleep "$(cat "$(dirname "$0")/secs" 2>/dev/null || echo 30)"
 echo "closed: 7"
@@ -29,6 +29,8 @@ check "start: the worker outlives the run that started it" "$(kill -0 "$pa" 2>/d
 kill -HUP "$pa" 2>/dev/null; sleep 1
 check "start: the hangup at the end of a run doesn't stop it" "$(kill -0 "$pa" 2>/dev/null && echo alive)" "alive"
 check "count: one live worker" "$(bash "$WK" count)" "workers: 1"
+wtmp=$(sed -n 's/^tmpdir: //p' "$W/team-a.log")
+has "start: the worker has its own TMPDIR (#877)" "$wtmp" "$tmp/state/tmp/worker-team-a."
 has "start: the worker got the brief" "$(cat "$W/team-a.log")" "brief: Close item 7."
 # An absolute path in a permission rule starts with //. With one slash the deny blocks nothing (#875).
 sleep 1; args=$(tr '\n' ' ' <"$tmp/fake/args")
@@ -45,7 +47,9 @@ check "count: the dead PID's file is dropped" "$(test -e "$W/ghost.pid" && echo 
 # --- The same name twice, and MAX_WORKERS.
 bash "$WK" start team-a "$tmp/brief" >/dev/null 2>"$tmp/err"; rc=$?
 check "start: the same name twice is refused" "$rc $(cat "$tmp/err")" "1 refused: worker team-a is still running"
-bash "$WK" start team-b "$tmp/brief" >/dev/null; read -r pb _ <"$W/team-b.pid"; pids+=("$pb")
+bash "$WK" start team-b "$tmp/brief" >/dev/null
+check "start: another start keeps a live worker's TMPDIR (#877)" "$(test -d "$wtmp" && echo kept || echo gone)" "kept"
+read -r pb _ <"$W/team-b.pid"; pids+=("$pb")
 bash "$WK" start qa "$tmp/brief" >/dev/null 2>"$tmp/err"; rc=$?
 check "start: refused at MAX_WORKERS" "$rc $(cat "$tmp/err")" "1 refused: 2 workers running, the most is 2"
 mkdir -p "$tmp/state/keeper"; echo "kate: paused" >"$tmp/state/keeper/pause"

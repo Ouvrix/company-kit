@@ -16,7 +16,7 @@ trap cleanup EXIT
 # macOS hides the environment of a system program such as sleep, so the seat is also written to
 # KIT_SEAT_DIR/<pid>, which the script reads instead of `ps eww`; the real read is checked by hand.
 mkdir -p "$tmp/seatof"; export KIT_SEAT_DIR=$tmp/seatof
-fake() { env CLAUDE_CONFIG_DIR="$1" bash -c "exec -a 'claude -p $2' sleep 60" & fp=$!; pids+=("$fp"); echo "$1" >"$tmp/seatof/$fp"; }
+fake() { env CLAUDE_CONFIG_DIR="$1" bash -c "exec -a 'claude -p $2' sleep 600" & fp=$!; pids+=("$fp"); echo "$1" >"$tmp/seatof/$fp"; }
 export KIT_IDLE_SECS=2
 fake "$tmp/seatA" stray;  stray=$fp
 fake "$tmp/seatB" jobrun; jobrun=$fp
@@ -25,6 +25,7 @@ fake "$tmp/seatA" lead;   lead=$fp
 mkdir -p "$ST/jobs/locks/seat-job" "$ST/workers" "$tmp/fake"
 echo "$jobrun" >"$ST/jobs/locks/seat-job/claude.pid"
 echo "$worker 2026-12-20T00:00:00Z 1" >"$ST/workers/team-a.pid"
+# shellcheck disable=SC2016 # the fake tmux expands its own $1
 printf '#!/bin/bash\n[[ $1 == list-panes ]] && echo %s\n' "$lead" >"$tmp/fake/tmux"; chmod +x "$tmp/fake/tmux"
 export KIT_TMUX=$tmp/fake/tmux
 export KIT_CLAUDE_PIDS="$stray $jobrun $worker $lead"
@@ -56,7 +57,7 @@ check "reap: the stray is gone" "$(kill -0 "$stray" 2>/dev/null && echo alive ||
 for p in $jobrun $worker $lead; do check "reap: owned process $p still runs" "$(kill -0 "$p" 2>/dev/null && echo alive)" "alive"; done
 has "reap: for-director.md has a dated line" "$(cat "$ST/for-director.md")" "stopped idle Claude session pid $stray on the primary seat"
 has "reap: seats.log has the line" "$(cat "$ST/logs/seats.log")" "stopped pid $stray"
-has "reap: a 24 h limit stops nothing young (the seam is off)" "$(KIT_IDLE_SECS= bash "$SE" reap --hours 24)" "stopped: 0"
+has "reap: a 24 h limit stops nothing young (the seam is off)" "$(KIT_IDLE_SECS='' bash "$SE" reap --hours 24)" "stopped: 0"
 
 # --- A session's recent transcript makes it not idle, however old the process is.
 fake "$tmp/seatA" busy; busy=$fp; export KIT_CLAUDE_PIDS="$KIT_CLAUDE_PIDS $busy"; sleep 3
@@ -65,14 +66,26 @@ mkdir -p "$d"; : >"$d/s.jsonl"
 KIT_IDLE_SECS=100 bash "$SE" reap >/dev/null
 check "reap: a session with a fresh transcript is kept" "$(kill -0 "$busy" 2>/dev/null && echo alive)" "alive"
 
-# --- A working folder with _ and a space in its path still finds its transcript (Claude turns every non-alphanumeric into -).
-mkdir -p "$tmp/my_work dir.x"
-(cd "$tmp/my_work dir.x" && env CLAUDE_CONFIG_DIR="$tmp/seatA" bash -c "exec -a 'claude -p under' sleep 60" & echo $! >"$tmp/under.pid"); under=$(cat "$tmp/under.pid"); pids+=("$under")
-echo "$tmp/seatA" >"$tmp/seatof/$under"; export KIT_CLAUDE_PIDS="$KIT_CLAUDE_PIDS $under"; sleep 3
-ucwd=$(lsof -a -p "$under" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
-d=$tmp/seatA/projects/$(sed 's|[^A-Za-z0-9]|-|g' <<<"$ucwd"); mkdir -p "$d"; : >"$d/s.jsonl"
-KIT_IDLE_SECS=100 bash "$SE" reap >/dev/null
-check "reap: a busy session whose folder has _ and a space is kept" "$(kill -0 "$under" 2>/dev/null && echo alive)" "alive"
+# --- A working folder with _, a space or accents still finds its transcript (Claude turns every
+# non-alphanumeric into -), with or without a locale. The folder names are written out, and the
+# processes are older than the limit, so only the transcript keeps them.
+top=$(cd "$tmp" && pwd -P | tr -c 'A-Za-z0-9\n' '-')
+in_folder() { # <folder> <transcript folder>: a session working there; its PID is $fp
+  mkdir -p "$tmp/$1" "$tmp/seatA/projects/$top-$2"
+  (cd "$tmp/$1" && exec env CLAUDE_CONFIG_DIR="$tmp/seatA" bash -c "exec -a 'claude -p folder' sleep 600") & fp=$!
+  pids+=("$fp"); echo "$tmp/seatA" >"$tmp/seatof/$fp"
+}
+in_folder "my_work dir.x" "my-work-dir-x"; under=$fp
+in_folder "Café Été" "Caf---t-"; accent=$fp
+in_folder "no transcript" "elsewhere"; none=$fp
+sleep 31 # older than the 30-second limit below, which leaves a slow machine time to look
+for loc in C en_US.UTF-8; do
+  : >"$tmp/seatA/projects/$top-my-work-dir-x/s.jsonl"; : >"$tmp/seatA/projects/$top-Caf---t-/s.jsonl"
+  LC_ALL=$loc KIT_CLAUDE_PIDS="$under $accent $none" KIT_IDLE_SECS=30 bash "$SE" reap >/dev/null
+  check "reap ($loc): a busy session whose folder has _ and a space is kept" "$(kill -0 "$under" 2>/dev/null && echo alive)" "alive"
+  check "reap ($loc): a busy session whose folder has accents is kept" "$(kill -0 "$accent" 2>/dev/null && echo alive)" "alive"
+done
+check "reap: the same session with no transcript is stopped" "$(kill -0 "$none" 2>/dev/null && echo alive)" ""
 
 # --- Another kit's seat is listed but never stopped.
 fake "$tmp/seatZ" foreign; foreign=$fp; export KIT_CLAUDE_PIDS="$KIT_CLAUDE_PIDS $foreign"; sleep 3
@@ -93,7 +106,7 @@ has "check: shows the list" "$(cat "$tmp/out")" "claude processes:"
 
 # --- move, room, balance.
 check "move: to backup" "$(bash "$SE" move seat-job backup)" "moved: seat-job to backup"
-check "move: the seat is remembered" "$(job_seat() { :; }; head -n 1 "$ST/jobs/seat-seat-job")" "backup"
+check "move: the seat is remembered" "$(head -n 1 "$ST/jobs/seat-seat-job")" "backup"
 check "move: again is unchanged" "$(bash "$SE" move seat-job backup)" "unchanged: seat-job stays on backup"
 bash "$SE" move nosuch backup >/dev/null 2>&1; check "move: an unknown job is refused" "$?" "1"
 bash "$SE" move seat-job third >/dev/null 2>&1; check "move: an unknown seat is refused" "$?" "2"
@@ -120,5 +133,6 @@ write_conf "$KIT_CONF" "CLAUDE_CONFIG_DIR=$tmp/seatA" "CLAUDE_CONFIG_DIR_BACKUP=
 echo backup >"$ST/jobs/seat-seat-job"
 check "run-job: a moved job gets the backup folder" "$(seat_dir "$(job_seat seat-job)")" "$tmp/seatB"
 check "run-job: a job with no file gets the primary" "$(seat_dir "$(job_seat plain-job)")" "$tmp/seatA"
+# shellcheck disable=SC2016 # the literal text run-job.sh holds
 grep -q 'seat_dir "$(job_seat "$key")"' "$kit_src/bin/run-job.sh"; check "run-job.sh uses the seat" "$?" "0"
 finish

@@ -8,8 +8,9 @@
 # --steps prints one tab-separated line per step instead of the report, in plan order:
 # id, 1 if ticked or 0, text, test (empty if none). plan-runner reads this; one parser serves both.
 # --check exits 1 when a plan breaks its own rules: a ticked step with no evidence file
-# `evidence/<step>-*` (non-empty), a ticked step whose verdict is rejected, or a plan in
-# 04-finished with an unticked step. Plain runs always exit 0 unless the plan can't be read.
+# `evidence/<step>-*` (non-empty), a ticked step whose verdict is rejected, a plan in
+# 04-finished with an unticked step, or a "Where we are" section whose dated count is missing or
+# wrong (copy the "Where we are line" of the report into it). Plain runs always exit 0 unless the plan can't be read.
 set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -30,7 +31,7 @@ for a in "$@"; do
   case $a in
     --check) check=1 ;;
     --steps) steps=1 ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "plan-status: unknown option $a" >&2; exit 2 ;;
     *) plans+=("$a") ;;
   esac
@@ -59,11 +60,16 @@ for p in "${plans[@]}"; do
   # Non-empty evidence files, one name per line.
   evidence=""
   [ -d "$dir/evidence" ] && evidence=$(find "$dir/evidence" -maxdepth 1 -type f -size +0 -exec basename {} \; 2>/dev/null)
-  out=$(PS_EV="$evidence" awk -v name="$(basename "$dir")" -v stage="$stage" -v steps="$steps" '
+  out=$(PS_EV="$evidence" awk -v today="$(date +%F)" -v name="$(basename "$dir")" -v stage="$stage" -v steps="$steps" '
     function trim(s) { gsub(/^[ \t`]+|[ \t`]+$/, "", s); return s }
     BEGIN { n = split(ENVIRON["PS_EV"], e, "\n"); for (i = 1; i <= n; i++) have[e[i]] = 1 }
     function has_evidence(id,   k) { for (k in have) if (index(k, id "-") == 1) return 1; return 0 }
     /^## / { sect = $0; next }
+    sect ~ /^## Where we are/ && !said && /As of [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].*[0-9]+ of [0-9]+ steps ticked/ {
+      said = 1
+      match($0, /[0-9]+ of [0-9]+ steps ticked/); split(substr($0, RSTART, RLENGTH), w, " "); sdone = w[1]; stotal = w[3]
+      sacc = match($0, /[0-9]+ of them accepted/) ? substr($0, RSTART, RLENGTH) + 0 : -1
+    }
     /^### S[0-9]+\./ { split($2, t, "."); cur = t[1]; ns[cur] = 0; nt[cur] = 0; order[++nsec] = cur; next }
     sect ~ /^## Steps/ && /^- \[[ xX]\] S[0-9]+(\.[0-9]+)+ / {
       ticked = ($0 ~ /^- \[[xX]\]/); sub(/^- \[[ xX]\] /, "", $0); id = $1
@@ -87,8 +93,8 @@ for p in "${plans[@]}"; do
       acc = 0; rej = 0; wait = 0; nov = 0
       for (id in tick) {
         v = (id in verdict) ? verdict[id] : ""
-        if (v ~ /^accept/) acc++
-        else if (v ~ /^reject/) { rej++; rejtick[++nrt] = id }
+        if (v ~ /(^|\()accept/) acc++  # "accepted", or the Board form "Grace (accepted)"
+        else if (v ~ /(^|\()reject/) { rej++; rejtick[++nrt] = id }
         else if (v == "") nov++
         else wait++
       }
@@ -97,6 +103,8 @@ for p in "${plans[@]}"; do
       printf "Plan: %s (%s)\n", name, stage
       printf "Ticked: %d of %d steps (%d%%)\n", done, total, pct
       printf "Accepted: %d of %d steps (%d%%); waiting for a verdict: %d; rejected: %d; ticked with no row in the table: %d\n", acc, total, apct, wait, rej, nov
+      line = sprintf("As of %s: %d of %d steps ticked, %d of them accepted.", today, done, total, acc)
+      printf "Where we are line: %s\n", line
       print "Next unticked step per section:"
       for (i = 1; i <= nsec; i++) { s = order[i]
         if (s in nextid) printf "  %s  %d/%d  next %s %s\n", s, nt[s], ns[s], nextid[s], nexttext[s]
@@ -106,6 +114,11 @@ for p in "${plans[@]}"; do
       if (nrt) { printf "Rejected but still ticked (%d):", nrt; for (i = 1; i <= nrt; i++) printf " %s", rejtick[i]; print "" }
       bad = nnoev + nrt
       if (stage == "04-finished" && unt) { printf "In 04-finished with %d unticked steps\n", unt; bad++ }
+      if (total && (stage == "03-implementing" || stage == "04-finished")) {
+        if (!said) { print "Where we are has no dated count; add: " line; bad++ }
+        else if (sdone != done || stotal != total || (sacc >= 0 && sacc != acc)) {
+          printf "Where we are says %d of %d ticked%s, the boxes say otherwise; write: %s\n", sdone, stotal, (sacc >= 0 ? ", " sacc " accepted" : ""), line; bad++ }
+      }
       print "PROBLEMS " bad
     }' "$file")
   if [ "$steps" = 1 ]; then printf '%s\n' "$out"; continue; fi

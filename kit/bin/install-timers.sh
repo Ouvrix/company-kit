@@ -8,13 +8,14 @@
 #   Linux   <slug>-job-<key>.timer, .service  and  <slug>-keeper.service   in ~/.config/systemd/user
 #
 #   --print   (default) show the plan and change nothing
-#   --apply   write the files, load them, and remove this client's timers for jobs that are gone.
+#   --apply   write the files, load them, and remove this client's timers for jobs that are gone or paused.
 #             It also writes <state>/installed, the mark that lets the medic repair timers later
 #   --remove  unload and delete every timer and the keeper for this client
 #   --only    limit --print and --apply to these job keys; `keeper` names the keeper
 #   --out     write the files into DIR and load nothing (used by the tests and to read a unit first)
 #
 # A job with `machine: <key>` gets a timer only where MACHINE_KEY (kit.conf.local) equals <key>.
+# A job with `enabled: false` gets none anywhere.
 #
 # Schedules are in kit.conf's TIMEZONE. systemd is told the zone on each timer. launchd uses the
 # machine's own clock, so on macOS set the machine to that zone.
@@ -40,6 +41,10 @@ case $platform in macos | linux) ;; *) echo "install-timers: --platform is macos
 load=1; [[ -n $out ]] && load=0
 if [[ $platform == macos ]]; then dest=${out:-$HOME/Library/LaunchAgents}; else dest=${out:-$HOME/.config/systemd/user}; fi
 runner=$KIT_DIR/bin/run-job.sh keeper=$KIT_DIR/bin/keeper.sh logs=$STATE_DIR/logs
+# <state>/medic-only (bin/medic.sh): a person's own computer. Only the medic is ever installed there.
+if [[ -f $STATE_DIR/medic-only && $mode != remove ]]; then
+  only=",medic,"; echo "medic-only computer: delete $STATE_DIR/medic-only to install every job and the keeper"
+fi
 wanted() { [[ -z $only || $only == *",$1,"* ]]; }
 
 # launchd: one <dict> per start time, the product of the five fields. A * field is left out.
@@ -164,6 +169,17 @@ uid=$(id -u)
 mac_load() { launchctl bootout "gui/$uid/$1" 2>/dev/null; launchctl bootstrap "gui/$uid" "$dest/$1.plist"; }
 mac_unload() { launchctl bootout "gui/$uid/$1" 2>/dev/null; }
 report_load() { if mac_load "$1"; then echo "  loaded"; else echo "  load failed"; bad=1; fi; }
+# An unchanged, loaded agent is left alone: bootout stops its running job, and the medic's own run
+# applies timers (timers-sync.sh).
+install_plist() { # label, plist on stdin
+  local f=$dest/$1.plist new
+  new=$(cat)
+  if ((load)) && [[ -f $f && $(<"$f") == "$new" ]] && launchctl print "gui/$uid/$1" >/dev/null 2>&1; then
+    echo "  unchanged"; return
+  fi
+  printf '%s\n' "$new" >"$f"
+  if ((load)); then report_load "$1"; fi
+}
 
 # --remove: every file this client's installer could have written.
 if [[ $mode == remove ]]; then
@@ -180,7 +196,7 @@ if [[ $mode == remove ]]; then
     rm -f "$f"; echo "removed $name"
   done
   ((load)) && [[ $platform == linux ]] && systemctl --user daemon-reload
-  ((load)) && rm -f "$STATE_DIR/installed"
+  ((load)) && rm -f "$STATE_DIR/installed" "$STATE_DIR/medic-only"
   echo "The lead's tmux session is left running. Close its window yourself to stop it."
   exit 0
 fi
@@ -192,13 +208,15 @@ if [[ $mode == apply ]] && ((load)) && [[ ! -e $STATE_DIR/installed ]]; then
   printf '%s installed by %s with install-timers.sh --apply\n' "$(now_iso)" "$(id -un)" >"$STATE_DIR/installed"
 fi
 echo "platform: $platform; timers go in $dest; time zone $TIMEZONE"
-kept=" "; bad=0
+kept=" "; paused=" "; bad=0
 
 # The jobs.
 while IFS= read -r f; do
   key=$(fm key "$f"); [[ -n $key ]] || continue
   # A job assigned to another machine gets no timer here, and a timer left from before is removed.
   job_machine_ok "$f" || { wanted "$key" && echo "$key: machine $(fm machine "$f"), not this machine (${MACHINE_KEY:-no MACHINE_KEY}), no timer"; continue; }
+  # A paused job gets no timer, and a timer it had is removed below (#924).
+  job_paused "$f" && { paused="$paused$key "; wanted "$key" && echo "$key: paused (enabled: false), no timer"; continue; }
   cron=$(fm schedule "$f")
   c1="" c2="" c3="" c4="" c5="" extra=""
   read -r c1 c2 c3 c4 c5 extra <<<"$cron"
@@ -212,8 +230,7 @@ while IFS= read -r f; do
     cal=$(calendar_xml "$c1" "$c2" "$c3" "$c4" "$c5") || { echo "$key: can't read schedule \"$cron\", no timer"; bad=1; continue; }
     echo "$key: $cron -> $CLIENT_SLUG.job.$key, $(printf '%s\n' "$cal" | grep -c .) start times"
     [[ $mode == apply ]] || continue
-    plist_job "$key" "$cal" >"$dest/$CLIENT_SLUG.job.$key.plist"
-    ((load)) && report_load "$CLIENT_SLUG.job.$key"
+    install_plist "$CLIENT_SLUG.job.$key" < <(plist_job "$key" "$cal")
   else
     cal=$(on_calendar "$c1" "$c2" "$c3" "$c4" "$c5") || { echo "$key: can't read schedule \"$cron\", no timer"; bad=1; continue; }
     echo "$key: $cron -> $CLIENT_SLUG-job-$key.timer, OnCalendar=$cal"
@@ -228,8 +245,7 @@ if wanted keeper; then
   if [[ $platform == macos ]]; then
     echo "keeper: $CLIENT_SLUG.keeper, starts at login and is restarted if it stops"
     if [[ $mode == apply ]]; then
-      plist_keeper >"$dest/$CLIENT_SLUG.keeper.plist"
-      ((load)) && report_load "$CLIENT_SLUG.keeper"
+      install_plist "$CLIENT_SLUG.keeper" < <(plist_keeper)
     fi
   else
     echo "keeper: $CLIENT_SLUG-keeper.service, starts at boot and is restarted if it stops"
@@ -238,7 +254,7 @@ if wanted keeper; then
 fi
 
 if [[ $mode == apply ]]; then
-  # Reconcile: a timer of this client whose job file is gone is removed.
+  # Reconcile: a timer of this client whose job file is gone or paused is removed.
   if [[ -z $only ]]; then
     for f in "$dest/$CLIENT_SLUG".job.*.plist "$dest/$CLIENT_SLUG"-job-*.timer "$dest/$CLIENT_SLUG"-job-*.service; do
       [[ -e $f ]] || continue
@@ -247,7 +263,8 @@ if [[ $mode == apply ]]; then
       if ((load)); then
         case $name in *.plist) mac_unload "${name%.plist}" ;; *.timer) systemctl --user disable --now "$name" >/dev/null 2>&1 ;; esac
       fi
-      rm -f "$f"; echo "removed $name: no job $key"
+      why="no job $key"; [[ $paused == *" $key "* ]] && why="job $key is paused (enabled: false)"
+      rm -f "$f"; echo "removed $name: $why"
     done
   fi
   if ((load)) && [[ $platform == linux ]]; then

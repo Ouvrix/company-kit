@@ -8,7 +8,7 @@ export KIT_CONF=$tmp/kit.conf
 write_conf "$KIT_CONF"
 IT=$kit_src/bin/install-timers.sh
 # The kit finds jobs in 01-agents/ under the repo's top folder; here that is a copy of the template's.
-mkdir -p "$tmp/co"; cp -R "$agents_src" "$tmp/co/01-agents"; export KIT_TOP=$tmp/co
+mkdir -p "$tmp/co"; std_agents "$tmp/co/01-agents"; export KIT_TOP=$tmp/co
 count() { find "$1" -type f | grep -c .; }
 
 # --- --print changes nothing.
@@ -116,6 +116,40 @@ check "macOS: a bad schedule writes no agent" "$(find "$tmp/bad-mac" -name 'acme
 
 # --- S11.3: a machine installs only its own jobs. Two machine keys on one repo print disjoint sets.
 mkdir "$tmp/mk"
+# --- macOS load: an unchanged, loaded agent is left alone (the medic applies from inside its own run).
+# HOME is a temporary folder and launchctl is a fake that logs its calls, so no real timer is touched.
+mkdir -p "$tmp/lc/bin" "$tmp/lc/home" "$tmp/lc/loaded"
+cat >"$tmp/lc/bin/launchctl" <<F
+#!/bin/bash
+echo "\$*" >>"$tmp/lc/calls"
+case \$1 in
+print) [[ -e "$tmp/lc/loaded/\${2##*/}" ]] ;;
+bootout) rm -f "$tmp/lc/loaded/\${2##*/}" ;;
+bootstrap) n=\${3##*/}; : >"$tmp/lc/loaded/\${n%.plist}" ;;
+esac
+F
+chmod +x "$tmp/lc/bin/launchctl"
+apply() { : >"$tmp/lc/calls"; HOME=$tmp/lc/home PATH=$tmp/lc/bin:$PATH KIT_CONF=$tmp/lc.conf bash "$IT" --apply --platform macos --only medic,keeper; }
+touched() { grep -E '^(bootout|bootstrap) ' "$tmp/lc/calls" | grep -c "$1"; }
+write_conf "$tmp/lc.conf"; sed -i.bak "s#^STATE_DIR=.*#STATE_DIR=$tmp/lc/state#" "$tmp/lc.conf"
+apply >/dev/null; rc=$?
+check "load: first apply loads both" "$rc|$(touched acme.job.medic)|$(touched acme.keeper)" "0|2|2"
+out=$(apply); rc=$?
+check "load: unchanged and loaded: no bootout, no bootstrap" "$rc|$(touched acme)" "0|0"
+has "load: says unchanged" "$out" "unchanged"
+rm -f "$tmp/lc/loaded/acme.job.medic"; apply >/dev/null
+check "load: unchanged but not loaded: loaded again, the other left alone" "$(touched acme.job.medic)|$(touched acme.keeper)" "2|0"
+echo stale >>"$tmp/lc/home/Library/LaunchAgents/acme.job.medic.plist"; apply >/dev/null
+check "load: a changed plist is reloaded, the other left alone" "$(touched acme.job.medic)|$(touched acme.keeper)" "2|0"
+
+# A pause unloads the job's agent, not only its file (#924).
+job_at "$tmp/lc/co" ops night 'schedule: "0 2 * * *"'
+full() { : >"$tmp/lc/calls"; HOME=$tmp/lc/home PATH=$tmp/lc/bin:$PATH KIT_CONF=$tmp/lc.conf KIT_TOP=$tmp/lc/co bash "$IT" --apply --platform macos; }
+full >/dev/null; check "load: the job's agent is loaded" "$([[ -e $tmp/lc/loaded/acme.job.night ]] && echo loaded)" "loaded"
+job_at "$tmp/lc/co" ops night 'schedule: "0 2 * * *"' 'enabled: false'; full >/dev/null
+check "load: a paused job's agent is unloaded and its file removed" \
+  "$([[ -e $tmp/lc/loaded/acme.job.night ]] && echo loaded)|$(find "$tmp/lc/home" -name 'acme.job.night.plist' | grep -c .)" "|0"
+
 job_at "$tmp/co3" ops on-a 'schedule: "0 9 * * *"' 'machine: box-a'
 job_at "$tmp/co3" ops on-b 'schedule: "0 10 * * *"' 'machine: box-b'
 cp "$KIT_CONF" "$tmp/kit-a.conf"; cp "$KIT_CONF" "$tmp/kit-b.conf"
@@ -131,5 +165,24 @@ out=$(KIT_CONF=$tmp/kit-a.conf KIT_TOP=$tmp/co3 bash "$IT" --apply --platform li
 has "machine: another machine's leftover timer is removed" "$out" "removed acme-job-on-b.timer: no job on-b"
 out=$(KIT_TOP=$tmp/co3 bash "$IT" --print --platform linux)
 hasnt "machine: no MACHINE_KEY installs no assigned job" "$out" "on-a: 0 9"
+
+# --- A job paused in its file, `enabled: false`, gets no timer, and loses the one it had (#924).
+export KIT_TOP=$tmp/co4
+for p in linux macos; do
+  d=$tmp/paused-$p; mkdir "$d"
+  job_at "$tmp/co4" ops one 'schedule: "0 9 * * *"' 'enabled: true'; job_at "$tmp/co4" ops two 'schedule: "0 9 * * *"'
+  timers() { find "$d" -type f | sed 's|.*/||' | grep -E '(one|two)\.(timer|service|plist)$' | sort | tr '\n' ' '; }
+  if [[ $p == linux ]]; then two="acme-job-two.service acme-job-two.timer "; both="acme-job-one.service acme-job-one.timer $two"
+  else two="acme.job.two.plist "; both="acme.job.one.plist $two"; fi
+  bash "$IT" --apply --platform $p --out "$d" >/dev/null
+  check "$p: enabled: true and no enabled line both get a timer" "$(timers)" "$both"
+  job_at "$tmp/co4" ops one 'schedule: "0 9 * * *"' 'enabled: false'
+  out=$(bash "$IT" --apply --platform $p --out "$d"); rc=$?
+  check "$p: paused: its timer is removed, the other stays, exit 0" "$rc $(timers)" "0 $two"
+  has "$p: paused: says so" "$out" "one: paused (enabled: false), no timer"
+  has "$p: paused: the removal says why" "$out" ": job one is paused (enabled: false)"
+  bash "$IT" --apply --platform $p --out "$d" --only one >/dev/null
+  check "$p: paused: --only installs nothing" "$(timers)" "$two"
+done
 
 finish

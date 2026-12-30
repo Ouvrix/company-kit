@@ -23,6 +23,7 @@ has "add-a-job says to update the spec first" "$(cat "$co/.claude/skills/add-a-j
 check "the tailnet-setup skill arrives, script runnable" "$([[ -f $co/.claude/skills/tailnet-setup/SKILL.md && -x $co/.claude/skills/tailnet-setup/tailnet.sh ]] && echo yes)" "yes"
 has "  with the company's name filled in" "$(cat "$co/.claude/skills/tailnet-setup/SKILL.md")" "Acme owns its private network"
 check "the run-workers skill arrives, script runnable" "$([[ -f $co/.claude/skills/run-workers/SKILL.md && -x $co/.claude/skills/run-workers/run-workers.sh ]] && echo yes)" "yes"
+check "the install-artifacts skill arrives" "$([[ -f $co/.claude/skills/install-artifacts/SKILL.md ]] && echo yes)" "yes"
 check "no 02-skills/ and no .agents/" "$(find "$co" -maxdepth 1 \( -name 02-skills -o -name .agents \) | grep -c .)" "0"
 check "the kit has no jobs/ folder" "$([[ -e $co/kit/jobs ]] && echo present || echo none)" "none"
 check "the template's own README and script stay out" "$(find "$co" -maxdepth 1 \( -name README.md -o -name new-company.sh \) | grep -c .)" "0"
@@ -44,4 +45,11 @@ check "job_file: pm-pass is in the lead's jobs" "$(job_file "$co" "$co/kit" pm-p
 # A folder that already holds files is refused.
 out=$(bash "$tpl/new-company.sh" "$co" "Acme" "Alex" 2>&1); rc=$?
 check "new-company: a folder with files is refused" "$rc" "2"
+
+# A company that runs the kit changes its jobs, and the kit's tests still pass in its repo.
+cp "$co/kit/kit.conf.example" "$co/kit/kit.conf"; rm -r "$co/01-agents/lead/jobs/seat-pass" "$co/01-agents/lead/jobs/memory-pass"
+sed -i.bak 's/^check: .*/check: ".\/doctor.sh --fails"/' "$co/01-agents/medic/jobs/medic/CONTEXT.md"
+for t in install-timers jobs disk-trim memory-check; do
+  out=$(env -u KIT_CONF -u KIT_TOP bash "$co/kit/test/$t.test.sh" 2>&1); check "a company with its own jobs: $t.test.sh passes" "$? $(grep '^FAIL' <<<"$out" | head -n 1)" "0 "
+done
 finish
