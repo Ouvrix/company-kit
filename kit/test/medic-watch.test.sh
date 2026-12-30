@@ -10,7 +10,7 @@ iso() { date -u -d "@$1" +%FT%TZ 2>/dev/null || date -u -r "$1" +%FT%TZ; }
 
 write_conf "$KIT_CONF"
 out=$(KIT_NOW=$t0 bash "$W"); rc=$?
-check "employee (default): silent, exit 0" "$out|$rc|$(ls "$S/for-director.md" 2>&1 | grep -c 'No such')" "|0|1"
+check "employee (default): silent, exit 0" "$out|$rc|$([[ ! -e $S/for-director.md ]] && echo 1)" "|0|1"
 write_conf "$KIT_CONF" MACHINE_ROLE=bogus
 out=$(bash "$W" 2>&1); rc=$?
 has "bad role is refused" "$out" "MACHINE_ROLE must be employee or always-on"; check "bad role exit 2" "$rc" "2"
@@ -28,7 +28,7 @@ KIT_NOW=$((t0 + 600 + 60 * 60)) bash "$W" >/dev/null
 check "one alert per outage" "$(grep -c ALERT "$S/for-director.md")" "1"
 echo "$(iso $((t0 + 600 + 61 * 60))) medic check ok, no model run: ok" >>"$S/jobs/results.log"
 out=$(KIT_NOW=$((t0 + 600 + 62 * 60)) bash "$W"); rc=$?
-check "medic back: ok and flag cleared" "$rc $(ls "$S/keeper/said-medic-down" 2>&1 | grep -c 'No such')" "0 1"
+check "medic back: ok and flag cleared" "$rc $([[ ! -e $S/keeper/said-medic-down ]] && echo 1)" "0 1"
 write_conf "$KIT_CONF" MACHINE_ROLE=employee
 echo "$(iso $((t0 - 86400))) medic check ok" >"$S/jobs/results.log"; : >"$S/for-director.md"
 KIT_NOW=$((t0 + 86400)) bash "$W"; check "employee: a dead medic writes nothing" "$(wc -c <"$S/for-director.md" | tr -d ' ')" "0"

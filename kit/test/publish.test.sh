@@ -23,9 +23,18 @@ check "an empty folder keeps a .gitkeep" "$([[ -f $pub/03-work/.gitkeep || -f $p
 check "the kit travels" "$([[ -f $pub/kit/INSTALL.md ]] && echo yes)" "yes"
 
 # Clone it (a git round trip), run setup, and run the new folder's own kit tests.
-( cd "$pub" && git init -q -b main && git add -A && git -c user.name=t -c user.email=t@t commit -qm x ) >/dev/null 2>&1
+# Hermetic git (#656): a repo variable inherited from a hook or a worktree (GIT_DIR, GIT_INDEX_FILE...),
+# the host's global config, and a background gc could each aim these commands at another repo or
+# pull objects away mid-test. Errors are kept, not sent to /dev/null, so a failure names itself.
+while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p' | grep -vx 'GIT_EDITOR')
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+gitq() { git -c gc.auto=0 -c core.fsmonitor=false -c user.name=t -c user.email=t@t "$@"; }
+gerr=$tmp/git-errors.txt
+{ cd "$pub" && gitq init -q -b main && gitq add -A && gitq commit -qm x; } >"$gerr" 2>&1
+check "publish tree: git commit works" "$?" "0"
 # --no-local copies objects like a clone from GitHub; local hardlinks flake on some temp filesystems.
-git clone -q --no-local "$pub" "$tmp/clone" 2>/dev/null
+gitq clone -q --no-local "$pub" "$tmp/clone" >>"$gerr" 2>&1
+check "publish tree: clone has setup.sh ($(head -c 300 "$gerr" | tr '\n' ' '))" "$([[ -f $tmp/clone/setup.sh ]] && echo yes)" "yes"
 out=$(bash "$tmp/clone/setup.sh" "$tmp/acme" "Acme" "Alex" 2>&1); rc=$?
 check "setup: exit 0" "$rc" "0"
 has "setup: says what it made" "$out" "setup: made $tmp/acme for Acme, lead Alex"
@@ -48,19 +57,19 @@ printf '# Unapproved\n- [x] S1\n' >"$fin/secret.md"
 out=$(bash "$tpl/publish-plans.sh" "$tmp/pp" "$fin" "$tmp/approved.txt" 2>&1); rc=$?
 check "publish-plans: exit 0" "$rc" "0"
 check "publish-plans: finished plan and its evidence copied" "$([[ -f $tmp/pp/02-plans/04-finished/good/PLAN.md && -f $tmp/pp/02-plans/04-finished/good/evidence/S1-m-2026-12-20.md ]] && echo yes)" "yes"
-check "publish-plans: single-file plan copied" "$([[ -f $tmp/pp/02-plans/04-finished/flat.md ]] && echo yes)" "yes"
+check "publish-plans: single-file plan copied" "$([[ -f $tmp/pp/02-plans/04-finished/flat/PLAN.md && ! -e $tmp/pp/02-plans/04-finished/flat.md ]] && echo yes)" "yes"
 check "publish-plans: plan with an unticked step left out" "$([[ -e $tmp/pp/02-plans/04-finished/open ]] && echo yes || echo no)" "no"
 has "publish-plans: says it skipped" "$out" "skipped open"
 check "publish-plans: indented * box counts as unticked" "$([[ -e $tmp/pp/02-plans/04-finished/star.md ]] && echo yes || echo no)" "no"
 check "publish-plans: unapproved plan left out" "$([[ -e $tmp/pp/02-plans/04-finished/secret.md ]] && echo yes || echo no)" "no"
 has "publish-plans: says not approved" "$out" "skipped secret.md (not approved)"
-check "public tree: the one approved plan is the only finished plan" "$(find "$pub/02-plans/04-finished" -type f ! -name .gitkeep | sed "s|$pub/||")" "02-plans/04-finished/repo-layout.md"
-check "public tree: the plan is the public copy, with no internal company, ticket, or person's name" "$(grep -ciE 'adv[a]lly|internal-tickets|IT [0-9]{4}|d[o]ug|k[a]te|Slack|master-plan' "$pub/02-plans/04-finished/repo-layout.md" || true)" "0"
+check "public tree: the one approved plan is the only finished plan, as a folder" "$(cd "$pub" && find 02-plans/04-finished -type f ! -name .gitkeep | LC_ALL=C sort | tr '\n' ' ')" "02-plans/04-finished/repo-layout/PLAN.md 02-plans/04-finished/repo-layout/evidence/top-level-folders.md "
+check "public tree: the plan is the public copy, with no internal company, ticket, or person's name" "$(grep -rhiE 'adv[a]lly|internal-tickets|IT [0-9]{4}|d[o]ug|k[a]te|Slack|master-plan' "$pub/02-plans/04-finished" | grep -c .)" "0"
 # A public copy in publish/public-plans/ goes instead of the original.
-pubdir=$tmp/tplcopy; mkdir -p "$pubdir/publish/public-plans"; cp "$tpl/publish-plans.sh" "$pubdir/"
-printf '# Orig\nInternal IT 1234\n' >"$fin/rewritten.md"; printf '# Public\n' >"$pubdir/publish/public-plans/rewritten.md"
+pubdir=$tmp/tplcopy; mkdir -p "$pubdir/publish/public-plans/rewritten"; cp "$tpl/publish-plans.sh" "$pubdir/"
+printf '# Orig\nInternal IT 1234\n' >"$fin/rewritten.md"; printf '# Public\n' >"$pubdir/publish/public-plans/rewritten/PLAN.md"
 echo rewritten.md >"$tmp/approved2.txt"
 bash "$pubdir/publish-plans.sh" "$tmp/pp2" "$fin" "$tmp/approved2.txt" >/dev/null 2>&1
-check "publish-plans: the public copy goes, not the original" "$(cat "$tmp/pp2/02-plans/04-finished/rewritten.md")" "# Public"
-check "setup: only the public plan travels into the company folder" "$(find "$tmp/acme/02-plans/04-finished" -type f | sed "s|$tmp/acme/||")" "02-plans/04-finished/repo-layout.md"
+check "publish-plans: the public copy goes, not the original" "$(cat "$tmp/pp2/02-plans/04-finished/rewritten/PLAN.md")" "# Public"
+check "setup: only the public plan travels into the company folder" "$(cd "$tmp/acme" && find 02-plans/04-finished -type f -name '*.md' | LC_ALL=C sort | tr '\n' ' ')" "02-plans/04-finished/repo-layout/PLAN.md 02-plans/04-finished/repo-layout/evidence/top-level-folders.md "
 finish

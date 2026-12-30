@@ -22,6 +22,12 @@ STATE_DIR=~/.coworker
 # The time zone job schedules are written in.
 TIMEZONE=America/Toronto
 
+# An organisation or product this machine must no longer depend on, as one word. The doctor then
+# fails when a kit path, a systemd unit, a LaunchAgent or a crontab line names its dot folder
+# (.name), its repos (name/repo), clones of them (name-repo) or a folder called just that. A web
+# address on its domain (app.name.com) doesn't count. Empty means no check.
+RETIRED_NAME=
+
 # Claude
 # The claude program. Fill in the full path that `command -v claude` prints.
 CLAUDE_BIN=claude
@@ -29,6 +35,7 @@ CLAUDE_BIN=claude
 CLAUDE_CONFIG_DIR=
 # The sign-in folder of a second Claude seat, kept as backup. Empty means one seat. With two,
 # `bin/seats.sh balance` moves jobs to the seat with the most room (the seat-pass job, daily).
+# When the lead's own seat refuses it (usage limit, signed out), the keeper restarts it on the other.
 CLAUDE_CONFIG_DIR_BACKUP=
 # The model for each class of job. A job file names its class with `class:`.
 MODEL_ROUTINE=sonnet
@@ -61,6 +68,16 @@ LEAD_REMOTE_NAME=
 LEAD_EXTRA_ARGS=
 # A file with the client's own wake-up checklist; the lead follows it first each time it starts.
 LEAD_START_PROMPT_FILE=
+# The lead's first message, in place of the kit's own. Empty means the kit's. Keep a lead that
+# already runs exactly as it starts today. LEAD_START_PROMPT_FILE is still added after it.
+LEAD_PROMPT=
+# A shell file the lead's session sources before claude starts, for the environment it needs. The
+# keeper never prints it; CLAUDE_CODE_OAUTH_TOKEN and OP_SERVICE_ACCOUNT_TOKEN are dropped after it.
+# Empty means none.
+LEAD_ENV_FILE=
+# Directories put in front of PATH for the lead's session, separated by colons; a leading ~/ is
+# expanded. tmux starts the lead in a non-login shell, which may lack Homebrew's PATH. Empty means none.
+LEAD_PATH=
 
 # Usage cap
 # The most model runs the job runner starts in one day (UTC). A run past the cap is held and logged.
@@ -82,6 +99,8 @@ MONEY_JOB=
 WORKLIST_ADAPTER=github
 # github: the repo whose issues are the work list, as owner/name.
 GITHUB_REPO=example-org/example-work
+# github: the gh program to run, when plain gh is not signed in as the right account. Empty means gh.
+GH=
 # litetracker: the project id.
 LITETRACKER_PROJECT=
 # litetracker: where the API token comes from, never the token itself. Either a file that holds
@@ -101,6 +120,20 @@ CLOSE_STOPS_AT=accepted
 # Working days a blocked item may go without proof that its ask went out.
 ASK_DAYS=3
 
+# Memory
+# The company's own Honcho workspace, exactly as Honcho names it. The memory-pass job writes notes about
+# people only when the Honcho plugin on this machine points at this workspace. Empty means it writes none.
+HONCHO_WORKSPACE=
+# A file that holds only the company's own Honcho key, never the key itself here. The job runner reads it
+# for the memory-pass job and for no other. Empty means the job uses the Honcho plugin's own sign-in.
+HONCHO_KEY_FILE=
+
+# The sync service (SYNC.md)
+# The folders whose files go up to main, separated by spaces. Whatever is saved in them reaches main
+# unreviewed in about a minute. Each is a path inside the repo, such as 03-work, with no space in its
+# name. Empty means 03-work and 04-memory/_inbox. A change counts once sync-service.sh install runs again.
+SYNC_FOLDERS=
+
 # This machine on the Fleet page
 # The machine's key on the Board's Fleet page (Add a machine shows it). Empty means the host name in lower case.
 MACHINE_KEY=
@@ -109,6 +142,7 @@ MACHINE_KEY=
 # `machine: <key>` is installed and run only where MACHINE_KEY equals <key>.
 # Where the machine's own heartbeat token comes from, never the token itself: a file that holds only
 # the token, or a command that prints it (a lookup in the client's 1Password). With neither
-# set, or no BOARD_URL, this machine sends no heartbeat. bin/heartbeat.sh sends one every 5 minutes.
+# set, or no BOARD_URL, this machine sends no heartbeat. bin/heartbeat.sh sends one every 5 minutes,
+# and bin/run-job.sh reports each model run of a job assigned to this machine (JOBS.md).
 MACHINE_TOKEN_FILE=
 MACHINE_TOKEN_CMD=

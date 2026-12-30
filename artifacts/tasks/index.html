@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tasks</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --ok: #1a7f37; --warn: #b08800; --fail: #cf222e; }
+  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; max-width: 960px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 24px 0 8px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; font-size: 13px; }
+  .ok { color: var(--ok); } .warn { color: var(--warn); } .fail { color: var(--fail); }
+</style>
+</head>
+<body>
+<h1>Tasks</h1>
+<p class="muted">Your company's open work list, read from its own repo by the Ouvrix Board. <span id="fresh"></span></p>
+<p id="notice" role="status"></p>
+<div id="list"><p class="muted">Loading…</p></div>
+
+<script>
+// The Ouvrix tasks page (Ouvrix/ouvrix#573), read only. Every value from the connector is set with
+// textContent, never as markup. The page calls only the tools declared in capabilities.json beside it.
+const SERVER = 'Ouvrix Board';
+const STATE = { blocked: ['Blocked', 'fail'], open: ['Open', ''], finished: ['Finished, to check', 'ok'], delivered: ['Delivered, to accept', 'ok'], parked: ['Parked', 'muted'] };
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = String(text); if (cls) e.className = cls; return e; };
+
+function notice(text, cls) { const n = $('notice'); n.textContent = text || ''; n.className = cls || ''; }
+
+function payloadOf(result) {
+  if (result && result.payload != null) return typeof result.payload === 'string' ? JSON.parse(result.payload) : result.payload;
+  const block = result && Array.isArray(result.content) && result.content.find((c) => c.type === 'text');
+  return block ? JSON.parse(block.text) : null;
+}
+
+function errorText(err) {
+  const m = (err && (err.message || err.error || err.code)) || String(err);
+  return typeof m === 'string' ? m : 'The Board refused that.';
+}
+
+const when = (iso) => (iso ? new Date(iso).toLocaleString() : '');
+
+function render(data) {
+  const tasks = (data && Array.isArray(data.tasks)) ? data.tasks : [];
+  const own = Boolean(data) && data.scope === 'own';
+  const list = $('list');
+  list.replaceChildren();
+  if (own) list.append(el('p', 'You see the tasks owned by you or by an AI coworker that works for you.', 'muted'));
+  if (data && data.truncated) list.append(el('p', 'There are more tasks than this page shows.', 'warn'));
+  if (!tasks.length) { list.append(el('p', 'No open task to show.', 'muted')); return; }
+  for (const state of Object.keys(STATE)) {
+    const rows = tasks.filter((t) => t.state === state);
+    if (!rows.length) continue;
+    const [word, cls] = STATE[state];
+    list.append(el('h2', `${word} (${rows.length})`, cls));
+    const table = el('table');
+    const head = el('tr');
+    for (const h of ['Task', 'Owner', 'Last change']) head.append(el('th', h));
+    table.append(head);
+    for (const t of rows) {
+      const tr = el('tr');
+      const name = el('td');
+      name.append(el('div', t.title));
+      name.append(el('div', `#${t.number}`, 'muted'));
+      tr.append(name, el('td', t.owner || 'No owner', t.owner ? '' : 'warn'), el('td', when(t.updated_at)));
+      table.append(tr);
+    }
+    list.append(table);
+  }
+}
+
+(async () => {
+  let mcp = null;
+  try { mcp = window.claude ? await window.claude.use('mcp') : null; } catch { mcp = null; }
+  if (!mcp) {
+    $('list').replaceChildren(el('p', 'This page needs the Ouvrix Board connector. Connect it in Claude (Settings › Connectors), then open the page again.', 'muted'));
+    return;
+  }
+  mcp.watchTool(SERVER, 'my_tasks', {}, (event) => {
+    if (event.type === 'data') {
+      try { notice(''); render(payloadOf(event.result)); } catch (e) { notice(errorText(e), 'fail'); }
+      const at = event.cache && event.cache.storedAt;
+      $('fresh').textContent = at ? `Updated ${new Date(at).toLocaleString()}.` : '';
+    } else if (event.type === 'error') {
+      // Never leave old rows up after a refusal: the viewer may no longer be allowed to see them.
+      $('list').replaceChildren();
+      $('fresh').textContent = '';
+      notice(errorText(event.error || event), 'fail');
+    }
+  }, { refetchInterval: 300000 });
+})();
+</script>
+</body>
+</html>

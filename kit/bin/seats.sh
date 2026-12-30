@@ -67,12 +67,16 @@ proc_seat() {
 }
 
 proc_idle() { # pid etime-secs seat: seconds since the last transcript write, else the age
-  local seat=$3 dir cwd newest f m=0
+  local seat=$3 dir cwd folder newest f m=0 utf=en_US.UTF-8
   case $seat in primary) dir=$CLAUDE_CONFIG_DIR ;; backup) dir=$CLAUDE_CONFIG_DIR_BACKUP ;; unknown) dir= ;; *) dir=${seat#other:} ;; esac
   [[ -n $dir ]] || dir=$HOME/.claude
-  cwd=$(lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1)
+  # A timer has no locale: lsof then prints an accent as \xc3\xa9 and sed counts it as two characters.
+  [[ $(kit_platform) == linux ]] && utf=C.UTF-8
+  cwd=$(LC_ALL=$utf lsof -a -p "$1" -d cwd -Fn 2>/dev/null | LC_ALL=$utf sed -n 's/^n//p' | head -n 1)
   if [[ -n $cwd ]]; then
-    for f in "$dir/projects/$(sed 's|[^A-Za-z0-9]|-|g' <<<"$cwd")"/*.jsonl; do
+    # shellcheck disable=SC2001 # bash 3.2's own substitution keeps accented letters; sed turns them into -
+    folder=$(LC_ALL=$utf sed 's|[^A-Za-z0-9]|-|g' <<<"$cwd")
+    for f in "$dir/projects/$folder"/*.jsonl; do
       [[ -f $f ]] || continue
       newest=$(mtime "$f"); [[ $newest =~ ^[0-9]+$ ]] && ((newest > m)) && m=$newest
     done
@@ -128,7 +132,7 @@ cmd_list() {
   n=0
   while IFS= read -r f; do
     k=$(fm key "$f"); sched=$(fm schedule "$f"); [[ -n $k && -n $sched ]] || continue; n=$((n + 1))
-    off=on; [[ -f $J/off-$k || -f $J/off ]] && off=off
+    off=on; [[ -f $J/off-$k || -f $J/off ]] || job_paused "$f" && off=off
     printf 'job %s schedule="%s" seat=%s %s\n' "$k" "$sched" "$(job_seat "$k")" "$off"
   done < <(job_files "$(kit_top)" "$KIT_DIR")
   ((n)) || echo "  none"
@@ -176,8 +180,9 @@ cmd_move() {
 
 cmd_room() {
   local seat=${1:-} pct=${2:-}
-  [[ $seat == primary || $seat == backup ]] && [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 100)) ||
-    { echo "usage: seats.sh room <primary|backup> <0-100>" >&2; return 2; }
+  if ! { [[ $seat == primary || $seat == backup ]] && [[ $pct =~ ^[0-9]+$ ]] && ((pct <= 100)); }; then
+    echo "usage: seats.sh room <primary|backup> <0-100>" >&2; return 2
+  fi
   echo "$pct% at $(now_iso)" >"$S/room-$seat"; echo "room: $seat $pct%"
 }
 

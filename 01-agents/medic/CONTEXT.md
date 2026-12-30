@@ -10,7 +10,7 @@ agents silent. A problem is fixed on the machine, or named to a person in one li
 
 ## What it reads
 
-- `kit/doctor.sh --fails`: disk, Claude sign-in, the repo, the timers, the keeper, the lead session.
+- `kit/doctor.sh --fails --record`: disk, Claude sign-in, the repo, the timers, the keeper, the lead session.
 - `~/.coworker/keeper/` and `~/.coworker/logs/`.
 
 ## What it does

@@ -18,6 +18,12 @@ set -uo pipefail
 . "$(cd "$(dirname "$0")/.." && pwd -P)/lib/common.sh"
 conf_load || exit 2
 [[ -f $STATE_DIR/installed ]] || exit 0
+# The medic job runs this from its own detached worktree (run-job.sh step 4). Timers follow the shared
+# clone, so hand over to the clone's copy.
+here=$(git -C "$KIT_DIR" rev-parse --show-toplevel 2>/dev/null)
+if [[ -z ${KIT_TOP:-} && -n $here && $here == "$(cd "$STATE_DIR" && pwd -P)/wt/"* ]]; then
+  exec bash "$REPO_DIR/${KIT_DIR#"$here"/}/bin/timers-sync.sh"
+fi
 top=$(kit_top); J=$STATE_DIR/jobs; mkdir -p "$J" "$STATE_DIR/logs"
 L=$STATE_DIR/logs/timers-sync.log
 log() { printf '%s %s\n' "$(now_iso)" "$(tr '\n' ' ' <<<"$*")" >>"$L"; }

@@ -24,6 +24,8 @@
 set -uo pipefail
 # shellcheck source=../lib/common.sh
 . "$(cd "$(dirname "$0")/.." && pwd -P)/lib/common.sh"
+# shellcheck source=../lib/run-tmp.sh
+. "$KIT_DIR/lib/run-tmp.sh"
 conf_load || exit 2
 W=$STATE_DIR/workers; J=$STATE_DIR/jobs; mkdir -p "$W" "$J"
 limit=$((${WORKER_TIMEOUT%m} * 60))
@@ -105,13 +107,16 @@ start)
   CLAUDE_CONFIG_DIR=$(seat_dir "$seat")
   [[ -n $CLAUDE_CONFIG_DIR ]] && export CLAUDE_CONFIG_DIR
   cd "$dir" || exit 2
+  # Its own TMPDIR, because it outlives the run that starts it; the next run or worker to start after
+  # it ends removes the folder (#877).
+  run_tmp_start "$STATE_DIR/tmp" "worker-$name" || log "worker-$name warn: no temp folder of its own"
   # nohup and a closed stdin: the worker ignores the hangup sent when the lead's run ends.
   nohup env -u GH_TOKEN -u GITHUB_TOKEN -u OP_SERVICE_ACCOUNT_TOKEN -u CLAUDECODE \
     "$CLAUDE_BIN" -p "$text" --model "$model" --max-turns 60 --output-format text \
     --allowedTools "${tool_list[@]}" \
     --disallowedTools "Read(/$HOME/.ssh/**)" "Read(/$STATE_DIR/secrets/**)" "Bash(pkill:*)" "Bash(killall:*)" ScheduleWakeup CronCreate ${deny_list[@]+"${deny_list[@]}"} \
     </dev/null >"$W/$name.log" 2>&1 &
-  pid=$!; disown "$pid" 2>/dev/null
+  pid=$!; run_tmp_own "$pid"; disown "$pid" 2>/dev/null
   printf '%s %s %s\n' "$pid" "$(now_iso)" "$(date +%s)" >"$W/$name.pid"
   log "worker-$name model-run pid $pid model $model seat $seat"
   echo "started: $name pid $pid seat $seat" ;;

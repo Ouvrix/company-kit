@@ -11,41 +11,58 @@ export PATH="$PATH:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/b
 
 # conf_load: set one shell variable per kit.conf key. Returns 2 with one line on stderr when the
 # file is missing, holds an unknown key, or a value could break out of a command or a unit file.
+# That line names every unknown key of both files. It never repeats a value: a line that isn't
+# NAME=value, such as a pasted token, is named by its line number, because the line is shown and logged.
 # shellcheck disable=SC2034 # the scripts that source this file read these variables
 conf_load() {
-  local line key val
+  local line key val n here why="" unknown=""
   CLIENT_SLUG="" LEAD_NAME="" DIRECTOR="" REPO_DIR="" BRANCH=main LEAD_DIR="" STATE_DIR=$HOME/.coworker
   TIMEZONE=America/Toronto CLAUDE_BIN=claude CLAUDE_CONFIG_DIR="" CLAUDE_CONFIG_DIR_BACKUP=""
   MODEL_ROUTINE=sonnet MODEL_HEAVY=opus MODEL_LEAD=opus LEAD_PERMISSION_MODE=acceptEdits
   ALLOWED_TOOLS="Bash Read Edit Write Grep Glob WebFetch" DENIED_TOOLS=""
   MAX_MODEL_RUNS_PER_DAY=60 MAX_WORKERS=4 WORKER_TIMEOUT=90m MONEY_JOB=""
-  WORKLIST_ADAPTER=github GITHUB_REPO="" LITETRACKER_PROJECT="" TRELLO_BOARD="" BOARD_URL="" TEAMS="" ASK_DAYS=3
+  WORKLIST_ADAPTER=github GH=${GH:-} GITHUB_REPO="" LITETRACKER_PROJECT="" TRELLO_BOARD="" BOARD_URL="" TEAMS="" ASK_DAYS=3
   LITETRACKER_TOKEN_FILE="" LITETRACKER_TOKEN_CMD="" CLOSE_STOPS_AT=accepted
-  MACHINE_KEY="" MACHINE_TOKEN_FILE="" MACHINE_TOKEN_CMD=""
-  MACHINE_ROLE=employee LEAD_SESSION="" LEAD_EXTRA_ARGS="" LEAD_START_PROMPT_FILE="" LEAD_REMOTE_NAME=""
+  MACHINE_KEY="" MACHINE_TOKEN_FILE="" MACHINE_TOKEN_CMD="" HONCHO_WORKSPACE="" HONCHO_KEY_FILE=""
+  RETIRED_NAME="" SYNC_FOLDERS=""
+  MACHINE_ROLE=employee LEAD_SESSION="" LEAD_EXTRA_ARGS="" LEAD_START_PROMPT_FILE="" LEAD_REMOTE_NAME="" LEAD_PROMPT="" LEAD_ENV_FILE="" LEAD_PATH=""
   [[ -r $KIT_CONF ]] || { echo "kit: no $KIT_CONF. Copy kit.conf.example to kit.conf and fill it in." >&2; return 2; }
   local conf
   # kit.conf.local is this machine's own file, untracked, read after kit.conf so it wins: MACHINE_KEY,
   # MACHINE_ROLE and the Claude paths (S11.3). The file may be absent.
   for conf in "$KIT_CONF" "$KIT_CONF.local"; do
+  # A medic-only computer (bin/medic.sh) is not the box: it takes no role or heartbeat token from
+  # the committed kit.conf, only from its own kit.conf.local.
+  [[ $conf == "$KIT_CONF.local" && -f $STATE_DIR/medic-only ]] &&
+    MACHINE_ROLE=employee MACHINE_TOKEN_FILE="" MACHINE_TOKEN_CMD=""
   [[ -r $conf ]] || continue
+  n=0 here=""
   while IFS= read -r line || [[ -n $line ]]; do
+    n=$((n + 1))
     case $line in '' | '#'*) continue ;; esac
     key=${line%%=*}; val=${line#*=}
-    case $val in *[\'\"\`\$\\]*) echo "kit: $key in $conf holds a quote, backtick, dollar sign or backslash" >&2; return 2 ;; esac
-    # shellcheck disable=SC2088 # a literal ~/ from the file, expanded by hand
-    case $val in "~/"*) val=$HOME/${val#\~/} ;; "~") val=$HOME ;; esac
     case $key in
     CLIENT_SLUG | LEAD_NAME | DIRECTOR | REPO_DIR | BRANCH | LEAD_DIR | STATE_DIR | TIMEZONE | CLAUDE_BIN | \
       CLAUDE_CONFIG_DIR | CLAUDE_CONFIG_DIR_BACKUP | MODEL_ROUTINE | MODEL_HEAVY | MODEL_LEAD | LEAD_PERMISSION_MODE | ALLOWED_TOOLS | DENIED_TOOLS | \
-      MAX_MODEL_RUNS_PER_DAY | MAX_WORKERS | WORKER_TIMEOUT | MONEY_JOB | WORKLIST_ADAPTER | GITHUB_REPO | LITETRACKER_PROJECT | \
+      MAX_MODEL_RUNS_PER_DAY | MAX_WORKERS | WORKER_TIMEOUT | MONEY_JOB | WORKLIST_ADAPTER | GH | GITHUB_REPO | LITETRACKER_PROJECT | \
       TRELLO_BOARD | BOARD_URL | TEAMS | ASK_DAYS | LITETRACKER_TOKEN_FILE | LITETRACKER_TOKEN_CMD | CLOSE_STOPS_AT | \
-      MACHINE_KEY | MACHINE_TOKEN_FILE | MACHINE_TOKEN_CMD | \
-      MACHINE_ROLE | LEAD_SESSION | LEAD_EXTRA_ARGS | LEAD_START_PROMPT_FILE | LEAD_REMOTE_NAME) printf -v "$key" '%s' "$val" ;;
-    *) echo "kit: unknown line in $conf: $key" >&2; return 2 ;;
+      MACHINE_KEY | MACHINE_TOKEN_FILE | MACHINE_TOKEN_CMD | HONCHO_WORKSPACE | HONCHO_KEY_FILE | RETIRED_NAME | SYNC_FOLDERS | \
+      MACHINE_ROLE | LEAD_SESSION | LEAD_EXTRA_ARGS | LEAD_START_PROMPT_FILE | LEAD_REMOTE_NAME | \
+      LEAD_PROMPT | LEAD_ENV_FILE | LEAD_PATH)
+      case $val in *[\'\"\`\$\\]*) why=${why:-"$key in $conf holds a quote, backtick, dollar sign or backslash"}; continue ;; esac
+      # shellcheck disable=SC2088 # a literal ~/ from the file, expanded by hand
+      case $val in "~/"*) val=$HOME/${val#\~/} ;; "~") val=$HOME ;; esac
+      printf -v "$key" '%s' "$val" ;;
+    *)
+      # A token can end in = or ==, so the text before = is a name only in capitals with a value after it.
+      if [[ $line != *=* || -z ${val//=/} || $key == *[![:upper:][:digit:]_]* || -z $key ]]; then key="line $n"; fi
+      here=$here${here:+, }$key ;;
     esac
   done <"$conf"
+  [[ -z $here ]] || unknown="$unknown${unknown:+; }$conf: $here"
   done
+  [[ -z $unknown ]] || { echo "kit: unknown line in $unknown" >&2; return 2; }
+  [[ -z $why ]] || { echo "kit: $why" >&2; return 2; }
   [[ $CLIENT_SLUG =~ ^[a-z][a-z0-9-]*$ ]] || { echo "kit: CLIENT_SLUG must be lower-case letters, digits and hyphens" >&2; return 2; }
   [[ $WORKLIST_ADAPTER =~ ^[a-z][a-z0-9-]*$ ]] || { echo "kit: WORKLIST_ADAPTER must name a file in adapters/" >&2; return 2; }
   [[ $MAX_MODEL_RUNS_PER_DAY =~ ^[0-9]+$ && $MAX_WORKERS =~ ^[0-9]+$ && $ASK_DAYS =~ ^[0-9]+$ ]] ||
@@ -54,8 +71,10 @@ conf_load() {
   [[ $CLOSE_STOPS_AT == accepted || $CLOSE_STOPS_AT == delivered ]] || { echo "kit: CLOSE_STOPS_AT must be accepted or delivered" >&2; return 2; }
   [[ $MACHINE_ROLE == employee || $MACHINE_ROLE == always-on ]] || { echo "kit: MACHINE_ROLE must be employee or always-on" >&2; return 2; }
   [[ -z $LEAD_SESSION || $LEAD_SESSION =~ ^[A-Za-z0-9_-]+$ ]] || { echo "kit: LEAD_SESSION must be letters, digits, - and _" >&2; return 2; }
+  [[ $RETIRED_NAME =~ ^[A-Za-z0-9_-]*$ ]] || { echo "kit: RETIRED_NAME must be letters, digits, - and _" >&2; return 2; }
   [[ -n $REPO_DIR ]] || { echo "kit: REPO_DIR is empty in $KIT_CONF" >&2; return 2; }
   [[ -n $LEAD_DIR ]] || LEAD_DIR=$REPO_DIR
+  [[ -n $GH ]] && export GH # the github adapter and the doctor run this program in place of plain gh
   export GITHUB_REPO LITETRACKER_PROJECT LITETRACKER_TOKEN_FILE LITETRACKER_TOKEN_CMD TRELLO_BOARD BOARD_URL TIMEZONE
 }
 
@@ -142,6 +161,10 @@ job_machine_ok() {
   [[ -z $m || $m == "$me" ]]
 }
 
+# job_paused <job file>: 0 when the file says `enabled: false` (#924). No `enabled:` line means on. Any
+# value but true or false is not a pause: job-lint.sh refuses the job, so it doesn't run either.
+job_paused() { [[ $(fm enabled "$1" | tr -d '[:space:]') == false ]]; }
+
 # free_gb <folder>: whole gigabytes free on the folder's disk. KIT_FREE_GB overrides it in tests.
 free_gb() {
   if [[ -n ${KIT_FREE_GB:-} ]]; then echo "$KIT_FREE_GB"; return; fi
@@ -199,4 +222,18 @@ cron_runs_today() {
 in_field() { # <cron field> <lowest> <highest> <value>
   local v; v=$(cron_values "$1" "$2" "$3") || return 1
   [[ $v == "*" ]] || grep -qx "$4" <<<"$v"
+}
+
+# lead_screen <tmux> <session>: the last 25 lines of what window 0 shows. A fresh session draws at the
+# top of its 50 rows, so the empty rows below are dropped first; $(...) does that (#565).
+lead_screen() { local s; s=$("$1" capture-pane -p -t "=$2:0" 2>/dev/null); tail -n 25 <<<"$s"; }
+# imports_prompt: 0 when the screen on stdin ends in Claude Code's live "Allow external CLAUDE.md file
+# imports?" prompt: both options, and its key hint as the last line. The question is not looked for:
+# a long list of imports pushes it out of view. The same words in the lead's own output have the input
+# box below them, so they don't count (#565).
+imports_prompt() {
+  local s; s=$(cat)
+  grep -qE '^[[:space:]]*(❯|>)?[[:space:]]*([0-9]+\.[[:space:]]*)?No, disable external imports' <<<"$s" &&
+    grep -qE '^[[:space:]]*(❯|>)?[[:space:]]*([0-9]+\.[[:space:]]*)?Yes, allow external imports' <<<"$s" &&
+    tail -n 1 <<<"$s" | grep -qiE '^[[:space:]]*enter to confirm'
 }

@@ -48,11 +48,15 @@ The kit writes in two places only: the kit folder, and the run-state folder (`ST
 
 7. **Run every job once by hand.** Run `bin/run-job.sh <key>` for each of the five, one at a time.
    Read the run's `out.txt` and `err.txt` in the newest folder of `<run-state>/jobs/runs/`.
+   The medic and the lead loop start no session and install no timer at this step: they repair
+   those only once `<run-state>/installed` exists, which step 9 writes.
    Check: the job's last line in `results.log` ends in `pass`, or says `check ok`. If Claude asks
    to trust the folder `<run-state>/wt/<key>`, open `claude` in that folder once and accept, then
    run the job again.
 
-8. **Start the lead by hand.** Run `bin/keeper.sh --tick`, then `tmux attach -t <slug>-lead`.
+8. **Start the lead by hand.** `bin/keeper.sh --print-cmd` shows the session, folder and command
+   a start would use, and starts nothing: when a lead already runs, compare it with `ps` first.
+   Run `bin/keeper.sh --tick`, then `tmux attach -t <slug>-lead`.
    If Claude asks to trust `LEAD_DIR` ("Is this a project you created or one you trust?"), accept
    it once; it lasts. The keeper leaves that question for a person.
    Check: the lead's Claude session is open in window 0 and answers. Detach with Control+B, then D.
@@ -61,10 +65,17 @@ The kit writes in two places only: the kit folder, and the run-state folder (`ST
 
 9. **Install the timers.** Read the plan with `bin/install-timers.sh --print`, then run
    `bin/install-timers.sh --apply`.
+   - If it prints `medic-only computer`, someone started the Medic here alone first: delete the
+     file it names and run it again.
    - Linux: run `loginctl enable-linger $USER` once, so timers run with nobody logged in. Check a
      timer's schedule with `systemd-analyze calendar "<the OnCalendar value>"`.
-   - WSL2: set the distro to start when Windows boots, for example with a Windows Task Scheduler
-     task that starts it at startup, and keep `systemd=true` under `[boot]` in `/etc/wsl.conf`.
+   - WSL2: keep `systemd=true` under `[boot]` in `/etc/wsl.conf`, and keep the distro running. In
+     an administrator PowerShell, as the Windows user who owns the distro, run
+     `powershell -ExecutionPolicy Bypass -File <path to the kit>\bin\wsl-keepalive.ps1 -Distro <name>`.
+     It starts the distro at boot and brings it back within 5 minutes if it stops. If the machine
+     already has a keepalive task, add `-TaskName <its name>` to replace it. Check: run
+     `wsl --terminate <name>` (this stops everything running in the distro), wait 6 minutes without
+     opening it, then `wsl -l -v` shows it `Running`.
    - macOS: turn on automatic login for this user, because the agents load at login. Set the
      machine's clock to the `TIMEZONE` of `kit.conf`.
    Check: `./doctor.sh` prints `ok` for every timer and for the keeper.
@@ -94,8 +105,37 @@ Run every job once by hand and fix what breaks before trusting a timer.
 | `held: usage cap` | the day's cap is reached (job runs and workers count alike); raise `MAX_MODEL_RUNS_PER_DAY` with the Director |
 | `worker-<name> stopped: past WORKER_TIMEOUT` | a worker ran past its time limit and was stopped; read its log in `<state>/workers/`, and raise `WORKER_TIMEOUT` with the Director only if the work needs it |
 | `skipped: off...` | a person turned the job off; the line shows who and why |
+| `fail: check can't run, no model run: ...` | the job's check could not read what it counts; the line names the sign-in or connector to repair |
 | `worklist: github: can't list` | run `gh auth status`; a person signs in again if it has expired |
-| the lead waits on a permission prompt | the keeper declines it at its next check and writes the tool on `<state>/for-director.md`; add the tool to `ALLOWED_TOOLS` in `kit.conf` if the lead needs it |
+| the lead waits on a permission prompt | the keeper declines it at its next check and writes the tool on `<state>/for-director.md`; add the tool to `ALLOWED_TOOLS` in `kit.conf` if the lead needs it. It leaves the folder-trust prompt alone and notes it once: a person accepts that one in `tmux attach -t <slug>-lead` |
+| `lead: waiting on the external-imports prompt` | a `CLAUDE.md` imports a file outside `LEAD_DIR`. The keeper writes one ALERT on `<state>/for-director.md` and never answers, because it is a security consent. A person runs `tmux attach -t <slug>-lead`, reads the files it lists, and chooses |
+
+## Take a new version of the kit
+
+Your own files stay. `kit.conf`, `kit.conf.local` and `goals.md` are always yours. If you added files to
+the kit folder, or changed one of Ouvrix's on purpose, list each in `kit.keep` in your kit folder: one
+path a line, a file, a folder or a pattern such as `test/acme-*`. Then, in your repo:
+
+```bash
+git clone https://github.com/Ouvrix/company-kit.git ~/GitHub/company-kit-source   # or git -C ~/GitHub/company-kit-source pull
+git fetch origin
+git checkout -b kit-update origin/main
+bash ~/GitHub/company-kit-source/kit/bin/kit-update.sh --dry-run ~/GitHub/company-kit-source/kit kit
+bash ~/GitHub/company-kit-source/kit/bin/kit-update.sh ~/GitHub/company-kit-source/kit kit
+bash kit/test/run-all.sh
+```
+
+Read the dry run first: it names every file it adds, changes, deletes or keeps. If files are yours and
+there is no `kit.keep`, it changes nothing and lists them.
+It also changes nothing when a file it would replace or delete is not in your last commit (untracked,
+ignored, or edited since): it names each one, so you can keep it in `kit.keep`, or commit it or move it
+away, and run the update again. When your `kit.conf` or `kit.conf.local` holds
+lines the new kit doesn't know, it changes nothing and names them all at once, because every script would
+stop on them. A line that isn't `NAME=value` is named by its number, never shown. Land the branch through a pull request.
+Once the timers are on, merging installs it: within about 15 minutes the medic brings the box's clone up
+to `main`, and the keeper restarts itself on the new code. The lead's session keeps running. So before you
+merge, have on the box every line `kit.conf.local` needs.
+A kept file gets no more fixes from Ouvrix, so keep one of Ouvrix's files only while you need your version.
 
 ## Remove
 

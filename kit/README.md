@@ -19,7 +19,7 @@ the kit keeps running whether or not Ouvrix is there.
 | Lead loop | Closes work: starts workers, has their work tested, ships what is approved, checks every reason work is waiting. With nothing to do, it works the goals in `goals.md` | weekdays, every 20 minutes, 08:00 to 17:40 |
 | Project manager | Makes sure every waiting item shows who was asked and when, and that every item has an owner | weekdays, every 2 hours, 08:00 to 18:00 |
 | QA | Tests finished work for real before you are asked to accept it | weekdays, 09:00 to 17:00, on the odd hours |
-| Medic | Checks the machine: disk, the lead, the timers, the work list. Failed jobs are left to the project manager and the retro | every 5 minutes; it also posts the machine's heartbeat to the Board |
+| Medic | Checks the machine: disk, the lead, the timers, the work list. On a low disk it first trims a running Colima disk. Failed jobs are left to the project manager and the retro | every 5 minutes; it also posts the machine's heartbeat to the Board |
 | Seat pass | Counts every Claude process and scheduled job on the machine with the seat each uses, stops sessions idle over 24 hours that no job, worker or keeper owns, and moves jobs to the seat with the most room, keeping the other as backup. Stopped and moved things go in `for-director.md` | every day, 07:00 |
 | Retro | Reads the week's results, names the three problems that cost the most, and proposes a fix for each | once a week, when a job fails twice running for a reason the last retro hasn't read, and when a job has been silent for a week |
 
@@ -64,7 +64,8 @@ request that the lead reviews and merges, or refuses, like any other.
 - **It manages the company's jobs, seats and stray sessions.** Every day it lists the Claude
   processes and scheduled jobs with the seat each uses, stops idle sessions nobody owns, and keeps
   the jobs on the seat with the most room (`bin/seats.sh`, run by the `seat-pass` job). Your second
-  seat, if you have one, is `CLAUDE_CONFIG_DIR_BACKUP` in `kit.conf`.
+  seat, if you have one, is `CLAUDE_CONFIG_DIR_BACKUP` in `kit.conf`. If the lead's seat refuses it
+  (usage limit, signed out or no credit), the keeper restarts the lead on the other seat.
 - **It grows the business.** More revenue for the company and less time lost for your people:
   `goals.md` gives the numbers to move.
 - **It supports your team directly.** Your people ask the lead, and the lead helps them and follows
@@ -102,8 +103,13 @@ why. Delete the file to turn the piece back on.
 
 Run `./doctor.sh` in the kit folder. It prints one line per piece, `ok` or `FAIL`, and says what
 to do for each failure. Once a day it also starts one real worker with a one-line task, to prove the
-lead can hand work out. After any restart of the machine, wait two minutes and run it again: the
-lead and every timer must come back with nobody touching the machine.
+lead can hand work out. The medic job runs `./doctor.sh --fails --record` every 5 minutes and keeps its
+result in `<state>/doctor-last` (epoch, UTC time, exit code, then the lines); Ouvrix's kit watch reads that
+file, and reports one more than 20 minutes old. A run over SSH can't read the keychain and shows false
+FAILs, so read the file or run `./doctor.sh` at the machine. After any restart of the machine, wait two
+minutes and run it again: the lead and every timer must come back with nobody touching the machine. With
+`RETIRED_NAME` set in `kit.conf`, it also fails when a kit path, a systemd unit, a LaunchAgent or a
+crontab line still depends on that name (#596).
 
 ## Remove it all
 
@@ -119,10 +125,16 @@ Your work list, your repo and your Claude account are untouched.
 |---|---|
 | `kit.conf` | every fact about this machine and company; no passwords |
 | `goals.md` | the standing goals |
+| `kit.keep` | optional: the files in the kit folder that are yours, one path a line. An update of the kit ([`bin/kit-update.sh`](bin/kit-update.sh)) never changes or deletes them |
 | [`JOBS.md`](JOBS.md) | how a job file is written and run. Each job is `01-agents/<role>/jobs/<key>/CONTEXT.md` in the company's repo |
 | [`INSTALL.md`](INSTALL.md) | how the coworker installs the kit |
+| [`bin/sync-service.sh`](bin/sync-service.sh) | keeps the company folder in step with GitHub every minute on a Mac: `install`, `check`, `undo`. Not installed by `install.sh`; [SYNC.md](SYNC.md) |
+| [`bin/medic.sh`](bin/medic.sh) | the Medic on a person's own computer: `start`, `status`, `off "<name>" "<reason>"`. It installs the medic's timer only (macOS and Linux) |
+| [`bin/heartbeat.ps1`](bin/heartbeat.ps1), [`bin/heartbeat-install.ps1`](bin/heartbeat-install.ps1) | the heartbeat for a Windows computer without WSL: the sender, with the same fields as `bin/heartbeat.sh`, and its Task Scheduler installer. It sends the heartbeat only |
+| [`bin/keeper.ps1`](bin/keeper.ps1), [`bin/medic.ps1`](bin/medic.ps1), [`bin/medic-install.ps1`](bin/medic-install.ps1) | the keeper and the medic for a Windows computer without WSL: one Claude session kept open, a check every 5 minutes, and their Task Scheduler installer. No jobs run there. [How to install](../../04-coworkers/runbooks/windows-heartbeat.md#the-keeper-and-the-medic-s64-565) |
 | [`bin/seats.sh`](bin/seats.sh) | the seat-pass tool: `list`, `reap`, `room`, `balance`, `move`; run `bin/seats.sh list` to see what runs now |
 | [`closing-worker.md`](closing-worker.md) | the brief the lead gives each worker it starts |
 | `~/.coworker/workers/` | each worker the lead started: its PID file and its log. `bin/workers.sh list` shows the ones still running |
 | `~/.coworker/jobs/results.log` | one line per job run: what happened |
+| `~/.coworker/tmp/` | one temporary folder per running job or worker (its `TMPDIR`), removed when the job ends; a killed job's or a finished worker's goes when the next one starts. [`lib/run-tmp.sh`](lib/run-tmp.sh) |
 | `~/.coworker/for-director.md` | what waits for you |
